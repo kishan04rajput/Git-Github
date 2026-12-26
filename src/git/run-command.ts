@@ -19,6 +19,7 @@ import {
   rebase,
   reset,
   revert,
+  saveEditor,
   showLog,
   showReflog,
   switchBranch,
@@ -58,10 +59,15 @@ const HELP_TEXT = [
   'echo "text" > file, echo "text" >> file, cat file, ls, clear',
 ].join("\n");
 
-/** Runs one line of terminal input. The given repository is never modified. */
+/**
+ * Runs one line of terminal input, or saves the text of the open editor.
+ * The given repository is never modified.
+ */
 export function runCommand(repository: Repository, input: string): CommandResult {
   try {
-    return dispatch(repository, input.trim());
+    return repository.editor
+      ? saveEditor(repository, repository.editor, input)
+      : dispatch(repository, input.trim());
   } catch (error) {
     if (!(error instanceof CommandError)) throw error;
     return {

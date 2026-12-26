@@ -91,6 +91,7 @@ export const COMMAND_REFERENCE: { heading: string; commands: [command: string, m
       heading: "Rewrite",
       commands: [
         ["git rebase main", "Replay this branch on main"],
+        ["git rebase -i HEAD~2", "Squash, reword or drop commits"],
         ["git cherry-pick", "Copy one commit here"],
         ["git revert HEAD", "Undo with a new commit"],
         ["git reset --hard HEAD~1", "Drop the last commit"],

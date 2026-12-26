@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ARRIVING_HEAD_KEY, getLabelKey, HEAD_KEY, measureTimeline } from "./geometry";
-import { describeView, type GraphView } from "./graph-view";
+import { describeView, getStrandName, type GraphView } from "./graph-view";
 import { layOutTimeline } from "./layout";
 import { getStrandColor, VOID_COLOR } from "./palette";
 import { TimelineAnimator } from "./timeline-animator";
@@ -133,7 +133,7 @@ export function Timeline({ view, name, onSelectCommit, className = "" }: Timelin
             );
           })}
           {view.labels.map((label) => {
-            const strand = label.name.replace(/^origin\//, "");
+            const strand = getStrandName(label);
             const isCurrent =
               label.kind === "branch" &&
               label.name === view.head?.branch &&

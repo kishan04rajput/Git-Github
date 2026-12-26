@@ -1,5 +1,5 @@
 import type { Repository } from "@/git/types";
-import { findCommitId, prepareRepository } from "./prepare-repository";
+import { findCommitId, prepareRepository, typeInteractiveRebase } from "./prepare-repository";
 import type { Challenge } from "./types";
 
 /** Here `git commit` records what you staged, and never makes something up. */
@@ -89,7 +89,7 @@ export const CHALLENGES: Challenge[] = [
     summary: "Turn a messy trail into a single commit.",
     brief:
       "One letter took three commits. Keep all the work, but make it look like you got it right the first time. The message is up to you.",
-    hint: "One kind of `git reset` moves the branch back and leaves all the work staged, ready for a fresh commit.",
+    hint: "`git reset --soft` moves the branch back and leaves all the work staged, ready for a fresh commit. `git rebase -i` gets there in one command, with `fixup`.",
     createRepository: () =>
       prepareChallenge([
         'git commit -m "Light the lamp"',
@@ -97,7 +97,11 @@ export const CHALLENGES: Challenge[] = [
         'git commit -m "Fix a typo"',
         'git commit -m "Fix another typo"',
       ]),
-    getSolution: () => ["git reset --soft HEAD~3", 'git commit -m "Write a letter"'],
+    getSolution: (repository) =>
+      typeInteractiveRebase(repository, "git rebase -i HEAD~3", {
+        "Fix a typo": "fixup",
+        "Fix another typo": "fixup",
+      }),
   },
   {
     slug: "a-straight-line",
@@ -149,7 +153,7 @@ export const CHALLENGES: Challenge[] = [
     summary: "Remove a commit that has others on top of it.",
     brief:
       "Nobody has seen these commits yet, so the bear can disappear without a trace. Drop the commit that invites it, and keep the two that came after.",
-    hint: "Go back to before the bear, then copy over what you want to keep. Commits in the void can still be copied, and `git cherry-pick` takes more than one.",
+    hint: "You can go back to before the bear and copy over what you want to keep with `git cherry-pick`. Or let `git rebase -i` list the commits, and `drop` one.",
     createRepository: () =>
       prepareChallenge([
         'git commit -m "Light the lamp"',
@@ -157,10 +161,8 @@ export const CHALLENGES: Challenge[] = [
         'git commit -m "Set the table"',
         'git commit -m "Pour the tea"',
       ]),
-    getSolution: (repository) => [
-      "git reset --hard HEAD~3",
-      `git cherry-pick ${findCommitId(repository, "Set the table")} ${findCommitId(repository, "Pour the tea")}`,
-    ],
+    getSolution: (repository) =>
+      typeInteractiveRebase(repository, "git rebase -i HEAD~3", { "Invite the bear": "drop" }),
   },
 ];
 

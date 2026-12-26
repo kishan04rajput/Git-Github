@@ -8,6 +8,13 @@ import {
   type Command,
 } from "./command-helpers";
 import {
+  createMessageText,
+  createTodoText,
+  foldsIntoPrevious,
+  parseMessage,
+  parseTodoList,
+} from "./editor-text";
+import {
   addCommit,
   checkOutTree,
   findMergeBase,
@@ -17,10 +24,12 @@ import {
   getCurrentBranch,
   getHeadCommitId,
   getHeadTree,
+  getSubject,
   getUnresolvedPaths,
   isAncestor,
   mergeTrees,
   moveHead,
+  replaceHeadCommit,
   requireHeadCommitId,
   requireRevision,
   sortByAge,
@@ -29,7 +38,9 @@ import {
   CommandError,
   type CommandResult,
   type Head,
+  type OpenEditor,
   type PendingOperation,
+  type ReplayStep,
   type Repository,
 } from "./types";
 
@@ -56,8 +67,8 @@ export const showLog: Command = (repository, commandArguments) => {
       const names = describeNames(repository, commitId);
       const { message } = repository.commits[commitId];
       return flags.has("--oneline")
-        ? [`${commitId}${names} ${message}`]
-        : [`commit ${commitId}${names}`, `    ${message}`, ""];
+        ? [`${commitId}${names} ${getSubject(message)}`]
+        : [`commit ${commitId}${names}`, ...message.split("\n").map((line) => `    ${line}`), ""];
     });
   return succeed(repository, lines.join("\n").trimEnd());
 };
@@ -276,9 +287,9 @@ function switchTo(repository: Repository, target: Head, isNewBranch = false): Co
 
   if (target.kind === "detached") {
     return {
-      ...succeed(switchedRepository, `HEAD is now at ${targetId} ${repository.commits[targetId].message}`),
+      ...succeed(switchedRepository),
       output: [
-        ...toOutput(`HEAD is now at ${targetId} ${repository.commits[targetId].message}`),
+        ...toOutput(`HEAD is now at ${targetId} ${getSubject(repository.commits[targetId].message)}`),
         ...toOutput("You are visiting a commit without a branch. Create one to keep new work.", "hint"),
       ],
     };
@@ -359,7 +370,7 @@ export function mergeRevision(
       message,
       incomingCommitId: incomingId,
       conflictedPaths,
-      remainingCommitIds: [],
+      unfinishedSteps: [],
       originalHead: repository.head,
       originalCommitId: headCommitId,
     });
@@ -387,9 +398,7 @@ export const rebase: Command = (repository, commandArguments) => {
   });
   if (flags.has("--abort")) return abortPendingOperation(repository, "rebase");
   if (flags.has("--continue")) return continueOperationOfKind(repository, "rebase");
-  if (flags.has("--interactive")) {
-    throw new CommandError("Interactive rebase isn't simulated here yet.");
-  }
+  if (flags.has("--interactive")) return openTodoList(repository, positionals[0]);
   if (!positionals[0]) throw new CommandError("fatal: name the branch to rebase onto");
   return rebaseOnto(repository, positionals[0]);
 };
@@ -406,25 +415,108 @@ export function rebaseOnto(repository: Repository, revision: string): CommandRes
     return succeed(repository, `Current branch ${currentBranch ?? "HEAD"} is up to date.`);
   }
 
-  // Merge commits are dropped, which is what plain `git rebase` does.
-  const commitIdsToReplay = getCommitsMissingFrom(commits, targetId, headCommitId).filter(
-    (commitId) => commits[commitId].parents.length < 2,
-  );
+  const commitIdsToReplay = getCommitsToReplay(repository, targetId, headCommitId);
+  return startRebase(repository, { targetId, revision, steps: commitIdsToReplay.map(toPick) });
+}
+
+/** Rebases move HEAD to the new base first, and their branch only once they are done. */
+function startRebase(
+  repository: Repository,
+  { targetId, revision, steps }: { targetId: string; revision: string; steps: ReplayStep[] },
+): CommandResult {
   const startedRepository = moveHead(
     {
-      ...checkOutTree(repository, commits[targetId].tree),
+      ...checkOutTree(repository, repository.commits[targetId].tree),
       head: { kind: "detached", commitId: targetId },
     },
     targetId,
     `rebase (start): checkout ${revision}`,
   );
-  return replayCommits(startedRepository, {
+  return replaySteps(startedRepository, {
     kind: "rebase",
-    commitIds: commitIdsToReplay,
+    steps,
     originalHead: repository.head,
-    originalCommitId: headCommitId,
+    originalCommitId: requireHeadCommitId(repository),
+    foldedMessage: null,
+    createdLines: [],
   });
 }
+
+function openTodoList(repository: Repository, revision: string | undefined): CommandResult {
+  if (!revision) {
+    throw new CommandError(
+      "fatal: say after which commit the list should start",
+      "For your last three commits, use git rebase -i HEAD~3.",
+    );
+  }
+  requireNoPendingOperation(repository);
+  requireCleanTrackedFiles(repository, "rebase");
+  const commitIds = getCommitsToReplay(
+    repository,
+    requireRevision(repository, revision),
+    requireHeadCommitId(repository),
+  );
+  if (commitIds.length === 0) {
+    return succeed(repository, `There are no commits after ${revision}, so there is nothing to list.`);
+  }
+  return succeed(
+    {
+      ...repository,
+      editor: { file: "git-rebase-todo", text: createTodoText(repository, commitIds), revision },
+    },
+    WAITING_FOR_EDITOR,
+  );
+}
+
+const WAITING_FOR_EDITOR = "hint: Waiting for your editor to close the file...";
+
+/** Git goes on with what the person saved. If it can't, the editor stays open. */
+export function saveEditor(repository: Repository, editor: OpenEditor, text: string): CommandResult {
+  const closedRepository: Repository = { ...repository, editor: null };
+  if (editor.file === "COMMIT_EDITMSG") {
+    const message = parseMessage(text);
+    return replaceCommitOfStep(
+      { ...closedRepository, pendingOperation: null },
+      resumePlan("rebase", repository.pendingOperation!),
+      message,
+    );
+  }
+
+  const steps = parseTodoList(repository, text);
+  if (!steps) {
+    return {
+      repository: closedRepository,
+      succeeded: false,
+      output: toOutput("error: nothing to do", "error"),
+    };
+  }
+  // Commits at the start of the list that stay as they are don't need a copy.
+  let targetId = requireRevision(repository, editor.revision);
+  let keptCount = 0;
+  for (const { action, commitId } of steps) {
+    if (action !== "pick" || repository.commits[commitId].parents[0] !== targetId) break;
+    targetId = commitId;
+    keptCount += 1;
+  }
+  return startRebase(closedRepository, {
+    targetId,
+    revision: editor.revision,
+    steps: steps.slice(keptCount),
+  });
+}
+
+/** Merge commits are dropped, which is what plain `git rebase` does. */
+function getCommitsToReplay({ commits }: Repository, targetId: string, tipId: string): string[] {
+  return getCommitsMissingFrom(commits, targetId, tipId).filter(
+    (commitId) => commits[commitId].parents.length < 2,
+  );
+}
+
+const toPick = (commitId: string): ReplayStep => ({
+  action: "pick",
+  commitId,
+  opensEditor: false,
+});
 
 export const cherryPick: Command = (repository, commandArguments) =>
   replayNamedCommits(repository, commandArguments, "cherry-pick");
@@ -461,86 +553,168 @@ function replayNamedCommits(
       `Real Git needs -m to know which parent to follow. Pick a regular commit here.`,
     );
   }
-  return replayCommits(repository, {
+  return replaySteps(repository, {
     kind,
-    commitIds,
+    steps: commitIds.map(toPick),
     originalHead: repository.head,
     originalCommitId: requireHeadCommitId(repository),
+    foldedMessage: null,
+    createdLines: [],
   });
 }
 
 interface ReplayPlan {
   kind: "rebase" | "cherry-pick" | "revert";
-  commitIds: string[];
+  steps: ReplayStep[];
   originalHead: Head;
   originalCommitId: string;
+  /** Message so far of the commit that squash and fixup are folding into. */
+  foldedMessage: string | null;
+  createdLines: string[];
 }
 
 /** Re-applies the change of each commit on top of HEAD, one after another. */
-function replayCommits(startRepository: Repository, plan: ReplayPlan): CommandResult {
-  let repository = startRepository;
-  const createdLines: string[] = [];
+function replaySteps(repository: Repository, plan: ReplayPlan): CommandResult {
+  const [step, ...laterSteps] = plan.steps;
+  if (!step) return finishReplay(repository, plan);
 
-  for (const [position, sourceId] of plan.commitIds.entries()) {
-    const source = repository.commits[sourceId];
-    const parentTree = source.parents[0] ? repository.commits[source.parents[0]].tree : {};
-    const headTree = getHeadTree(repository);
-    const [base, incoming] =
-      plan.kind === "revert" ? [source.tree, parentTree] : [parentTree, source.tree];
-    const { tree, conflictedPaths } = mergeTrees(base, headTree, incoming, {
-      ours: "HEAD",
-      theirs: `${sourceId} (${source.message})`,
-    });
-    const message = plan.kind === "revert" ? `Revert "${source.message}"` : source.message;
-
-    if (conflictedPaths.length > 0) {
-      return stopForConflict(checkOutTree(repository, tree), {
-        kind: plan.kind,
-        message,
-        incomingCommitId: sourceId,
-        conflictedPaths,
-        remainingCommitIds: plan.commitIds.slice(position + 1),
-        originalHead: plan.originalHead,
-        originalCommitId: plan.originalCommitId,
-      });
-    }
-    if (getChangedPaths(headTree, tree).length === 0) {
-      if (plan.kind === "rebase") continue;
-      throw new CommandError(
-        `Nothing to do: the change from ${sourceId} is ${plan.kind === "revert" ? "already gone" : "already here"}.`,
-      );
-    }
-
-    repository = recordReplayedCommit(repository, plan, message, tree);
-    createdLines.push(`${sourceId} became ${getHeadCommitId(repository)}  ${message}`);
+  const { commits } = repository;
+  const source = commits[step.commitId];
+  const headCommitId = requireHeadCommitId(repository);
+  // Already in the right place, so only its message has to change.
+  if (step.action === "reword" && source.parents[0] === headCommitId) {
+    return askForMessage(
+      moveHead(checkOutTree(repository, source.tree), source.id, "rebase: fast-forward"),
+      plan,
+      source.message,
+    );
   }
-  return finishReplay(repository, plan, createdLines);
+
+  const parentTree = source.parents[0] ? commits[source.parents[0]].tree : {};
+  const [base, incoming] =
+    plan.kind === "revert" ? [source.tree, parentTree] : [parentTree, source.tree];
+  const { tree, conflictedPaths } = mergeTrees(base, repository.index, incoming, {
+    ours: "HEAD",
+    theirs: `${step.commitId} (${getSubject(source.message)})`,
+  });
+  const foldedMessage = plan.foldedMessage ?? commits[headCommitId].message;
+  const message = {
+    pick: plan.kind === "revert" ? `Revert "${getSubject(source.message)}"` : source.message,
+    reword: source.message,
+    squash: `${foldedMessage}\n\n${source.message}`,
+    fixup: foldedMessage,
+  }[step.action];
+
+  if (conflictedPaths.length > 0) {
+    return stopForConflict(checkOutTree(repository, tree), {
+      kind: plan.kind,
+      message,
+      incomingCommitId: step.commitId,
+      conflictedPaths,
+      unfinishedSteps: plan.steps,
+      originalHead: plan.originalHead,
+      originalCommitId: plan.originalCommitId,
+    });
+  }
+  if (!foldsIntoPrevious(step) && getChangedPaths(repository.index, tree).length === 0) {
+    if (plan.kind === "rebase") return replaySteps(repository, { ...plan, steps: laterSteps });
+    throw new CommandError(
+      `Nothing to do: the change from ${step.commitId} is ${plan.kind === "revert" ? "already gone" : "already here"}.`,
+    );
+  }
+  return commitStep(checkOutTree(repository, tree), plan, message);
 }
 
-function recordReplayedCommit(
-  repository: Repository,
-  plan: Pick<ReplayPlan, "kind" | "originalHead">,
-  message: string,
-  tree: Repository["index"],
-): Repository {
+/** Commits what the first step staged, or folds it into the commit before it. */
+function commitStep(repository: Repository, plan: ReplayPlan, message: string): CommandResult {
+  const [step, ...laterSteps] = plan.steps;
+  if (foldsIntoPrevious(step)) {
+    if (foldsIntoPrevious(laterSteps[0])) {
+      return replaySteps(repository, { ...plan, steps: laterSteps, foldedMessage: message });
+    }
+    return step.opensEditor
+      ? askForMessage(repository, plan, message)
+      : replaceCommitOfStep(repository, plan, message);
+  }
+
+  const subject = getSubject(message);
   const { repository: committedRepository, commitId } = addCommit(repository, {
     parents: [requireHeadCommitId(repository)],
     message,
-    tree,
+    tree: repository.index,
     bornOn: plan.originalHead.kind === "branch" ? plan.originalHead.name : "HEAD",
   });
-  return moveHead(
-    checkOutTree(committedRepository, tree),
+  const movedRepository = moveHead(
+    committedRepository,
     commitId,
-    `${plan.kind === "rebase" ? "rebase (pick)" : plan.kind}: ${message}`,
+    `${plan.kind === "rebase" ? "rebase (pick)" : plan.kind}: ${subject}`,
   );
+  const createdLines = [...plan.createdLines, `${step.commitId} became ${commitId}  ${subject}`];
+  return step.opensEditor
+    ? askForMessage(movedRepository, { ...plan, createdLines }, message)
+    : replaySteps(movedRepository, { ...plan, steps: laterSteps, createdLines });
 }
 
-function finishReplay(
+/** Opens the editor for the commit that HEAD is on, and waits. */
+function askForMessage(repository: Repository, plan: ReplayPlan, message: string): CommandResult {
+  return {
+    repository: {
+      ...repository,
+      editor: { file: "COMMIT_EDITMSG", text: createMessageText(message) },
+      pendingOperation: {
+        kind: plan.kind,
+        message,
+        incomingCommitId: plan.steps[0].commitId,
+        conflictedPaths: [],
+        unfinishedSteps: plan.steps,
+        originalHead: plan.originalHead,
+        originalCommitId: plan.originalCommitId,
+      },
+    },
+    succeeded: true,
+    output: [
+      ...toOutput(plan.createdLines.join("\n"), "success"),
+      ...toOutput(WAITING_FOR_EDITOR),
+    ],
+  };
+}
+
+/** Finishes a reword, or a group of folded commits, and moves on to the next step. */
+function replaceCommitOfStep(
   repository: Repository,
-  plan: Pick<ReplayPlan, "kind" | "originalHead">,
-  createdLines: string[],
+  plan: ReplayPlan,
+  message: string,
 ): CommandResult {
+  const [step, ...laterSteps] = plan.steps;
+  const {
+    repository: replacedRepository,
+    commitId,
+    replacedId,
+  } = replaceHeadCommit(repository, message, `rebase (${step.action})`);
+  return replaySteps(replacedRepository, {
+    ...plan,
+    steps: laterSteps,
+    foldedMessage: null,
+    createdLines: [
+      ...plan.createdLines,
+      `${replacedId} became ${commitId}  ${getSubject(message)}`,
+    ],
+  });
+}
+
+function resumePlan(kind: ReplayPlan["kind"], operation: PendingOperation): ReplayPlan {
+  return {
+    kind,
+    steps: operation.unfinishedSteps,
+    originalHead: operation.originalHead,
+    originalCommitId: operation.originalCommitId,
+    foldedMessage: null,
+    createdLines: [],
+  };
+}
+
+function finishReplay(repository: Repository, plan: ReplayPlan): CommandResult {
+  const { createdLines } = plan;
   if (plan.kind !== "rebase" || plan.originalHead.kind === "detached") {
     return succeed(repository, createdLines.join("\n"), "success");
   }
@@ -623,17 +797,12 @@ export function continuePendingOperation(
     );
   }
 
-  const plan: ReplayPlan = {
-    kind: operation.kind,
-    commitIds: operation.remainingCommitIds,
-    originalHead: operation.originalHead,
-    originalCommitId: operation.originalCommitId,
-  };
+  const plan = resumePlan(operation.kind, operation);
+  const [step, ...laterSteps] = plan.steps;
   const hasChanges = getChangedPaths(getHeadTree(repository), tree).length > 0;
-  return replayCommits(
-    hasChanges ? recordReplayedCommit(settledRepository, plan, message, tree) : settledRepository,
-    plan,
-  );
+  return hasChanges || foldsIntoPrevious(step)
+    ? commitStep(checkOutTree(settledRepository, tree), plan, message)
+    : replaySteps(settledRepository, { ...plan, steps: laterSteps });
 }
 
 function abortPendingOperation(
@@ -677,7 +846,7 @@ export const reset: Command = (repository, commandArguments) => {
   if (flags.has("--hard")) {
     return succeed(
       checkOutTree(movedRepository, target.tree),
-      `HEAD is now at ${targetId} ${target.message}`,
+      `HEAD is now at ${targetId} ${getSubject(target.message)}`,
     );
   }
   if (flags.has("--soft")) return succeed(movedRepository);

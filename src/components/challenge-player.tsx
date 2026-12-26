@@ -19,7 +19,7 @@ import { describeLocation } from "@/session/terminal-session";
 import { focusOnDesktop, useTypist } from "@/session/use-typist";
 import { RichText } from "./rich-text";
 import { Stage } from "./stage";
-import { Terminal } from "./terminal";
+import { Terminal, type TerminalInput } from "./terminal";
 
 export function ChallengePlayer({ slug }: { slug: string }) {
   const challenge = findChallenge(slug)!;
@@ -32,12 +32,15 @@ export function ChallengePlayer({ slug }: { slug: string }) {
   /** A new key replays the opening of the timeline after a restart. */
   const [attempt, setAttempt] = useState(0);
   const [isHintShown, setIsHintShown] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<TerminalInput>(null);
   const resultRef = useRef<HTMLDivElement>(null);
 
   const submit = useCallback((input: string) => dispatch({ type: "submit", input }), []);
-  const { input, isTyping, changeInput, insertWord, typeCommands } = useTypist(submit);
   const { repository, entries } = session.terminal;
+  const { input, isTyping, changeInput, insertWord, typeCommands } = useTypist(
+    submit,
+    repository.editor,
+  );
   const { solvedIn, isAnswerShown } = session;
   const goal = useMemo(() => createGoal(challenge), [challenge]);
   const differences = useMemo(() => describeDifferences(repository, goal), [repository, goal]);
@@ -150,12 +153,13 @@ export function ChallengePlayer({ slug }: { slug: string }) {
         <Terminal
           entries={entries}
           location={describeLocation(repository)}
+          editor={repository.editor}
           input={input}
           inputRef={inputRef}
           onInputChange={changeInput}
           onSubmit={(submittedInput) => {
-            if (submittedInput.trim() !== "") submit(submittedInput);
-            changeInput("");
+            if (repository.editor || submittedInput.trim() !== "") submit(submittedInput);
+            if (!repository.editor) changeInput("");
           }}
           greeting="Any command goes. Only the ones that change something count."
           className="min-h-72 lg:min-h-0"

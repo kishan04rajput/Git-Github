@@ -1,6 +1,6 @@
 import { writeFile } from "@/git/file-commands";
 import { isIgnored } from "@/git/ignore";
-import { pushAsTeammate } from "@/git/remote-commands";
+import { mergeAsOwner, pushAsTeammate } from "@/git/remote-commands";
 import {
   createRepository,
   getAncestors,
@@ -9,11 +9,13 @@ import {
   hasConflictMarkers,
   isAncestor,
 } from "@/git/repository";
+import { runCommand } from "@/git/run-command";
 import type { Commit, Repository } from "@/git/types";
-import { findCommitId, prepareRepository } from "./prepare-repository";
+import { findCommitId, prepareRepository, typeInteractiveRebase } from "./prepare-repository";
 import type { Chapter } from "./types";
 
 const REMOTE_URL = "https://github.com/you/gitTimeline.git";
+const ORIGINAL_URL = "https://github.com/neighbor/gitTimeline.git";
 
 function getHeadCommit(repository: Repository): Commit | null {
   const headCommitId = getHeadCommitId(repository);
@@ -27,6 +29,26 @@ function isOnBranch(repository: Repository, name: string): boolean {
 function countCommitsOn(repository: Repository, branch: string): number {
   const commitId = repository.branches[branch];
   return commitId ? getAncestors(repository.commits, commitId).size : 0;
+}
+
+function hasCommitOn(repository: Repository, branch: string, message: string): boolean {
+  const { commits, branches } = repository;
+  return [...getAncestors(commits, branches[branch])].some((id) => commits[id].message === message);
+}
+
+/** A clone of a fork. The original has moved on since the day it was forked. */
+function createForkedRepository(): Repository {
+  const fork = prepareRepository([
+    'git commit -m "Build the porch"',
+    'git commit -m "Light the lamp"',
+    `git remote add origin ${REMOTE_URL}`,
+    "git push -u origin main",
+  ]);
+  const original = { ...fork.remote!, url: ORIGINAL_URL, isConnected: false };
+  return pushAsTeammate({ ...fork, original }, "main", "Plant a rosebush", {
+    path: "garden.txt",
+    content: "One rosebush, left of the steps.",
+  });
 }
 
 export const CHAPTERS: Chapter[] = [
@@ -700,6 +722,80 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
+    slug: "many-into-one",
+    title: "Many into one",
+    summary: "Tidy up your commits before anyone sees them.",
+    commands: ["git rebase -i"],
+    track: "rewriting",
+    createRepository: () =>
+      prepareRepository([
+        'git commit -m "Light the lamp"',
+        "git switch -c bake-a-cake",
+        'git commit -m "Bake a cake"',
+        'git commit -m "Forgot the sugar"',
+        'git commit -m "And the eggs"',
+      ]),
+    steps: [
+      {
+        story:
+          "The cake is good now, but your history shows every trip back to the shop. Before you share a branch, you can tidy it. `git rebase -i`, short for interactive, lists your commits and asks what to do with each one.",
+        task: "Open the list for your last three commits: everything after `HEAD~3`.",
+        getSolution: () => ["git rebase -i HEAD~3"],
+        isComplete: ({ repository }) => repository.editor?.file === "git-rebase-todo",
+        outcome:
+          "Git opened a file in an editor and waits for you to save it. The oldest commit is at the top, the other way round from `git log`. Nothing has changed yet.",
+      },
+      {
+        story:
+          "The word in front of a commit decides its fate. `pick` keeps it. `squash` folds it into the commit above, and Git then asks for one message for the result.",
+        task: "Change `pick` to `squash` for the sugar and the eggs, and save. Then write one message and save that too.",
+        getSolution: (repository) =>
+          typeInteractiveRebase(
+            repository,
+            "git rebase -i HEAD~3",
+            { "Forgot the sugar": "squash", "And the eggs": "squash" },
+            "Bake a proper cake",
+          ),
+        isComplete: ({ repository }) =>
+          repository.editor === null &&
+          countCommitsOn(repository, "bake-a-cake") === 2 &&
+          Object.keys(getHeadTree(repository)).length === 4,
+        outcome:
+          "One commit, with all the work of three. The old ones are in the void, so the reflog can still bring them back if you change your mind.",
+      },
+      {
+        story:
+          "You worked on, a little too fast. One message has a typo, and you invited a bear. The list has words for that as well: `reword` lets you change a message, and `drop` removes a commit.",
+        task: "List your last two commits. Reword the first and drop the bear.",
+        prepare: (repository) =>
+          ['git commit -m "Lay the tabel"', 'git commit -m "Invite the bear"'].reduce(
+            (current, command) => runCommand(current, command).repository,
+            repository,
+          ),
+        getSolution: (repository) =>
+          typeInteractiveRebase(
+            repository,
+            "git rebase -i HEAD~2",
+            { "Lay the tabel": "reword", "Invite the bear": "drop" },
+            "Lay the table",
+          ),
+        isComplete: ({ repository }) =>
+          repository.editor === null &&
+          countCommitsOn(repository, "bake-a-cake") === 3 &&
+          !["Lay the tabel", "Invite the bear"].includes(getHeadCommit(repository)?.message ?? ""),
+        outcome:
+          "Now it looks as if you got it right the first time. The rule for every rebase holds here too: only tidy commits that nobody else has yet.",
+      },
+    ],
+    lessons: [
+      { command: "git rebase -i HEAD~3", meaning: "List your last three commits and edit them" },
+      { command: "squash", meaning: "Fold a commit into the one above, and write a new message" },
+      { command: "fixup", meaning: "The same, but keep the message of the one above" },
+      { command: "reword", meaning: "Keep the commit, change its message" },
+      { command: "drop", meaning: "Remove the commit" },
+    ],
+  },
+  {
     slug: "a-copy-on-github",
     title: "A copy on GitHub",
     summary: "Share your history and stay in step with others.",
@@ -865,6 +961,188 @@ export const CHAPTERS: Chapter[] = [
       { command: 'gh pr create --title "…"', meaning: "Ask for it to join main" },
       { command: "gh pr merge --merge", meaning: "Let it in once it's approved" },
       { command: "git pull", meaning: "Bring the merged result home" },
+    ],
+  },
+  {
+    slug: "the-overwritten-main",
+    title: "The overwritten main",
+    summary: "Erase your team's work by accident, then bring it back.",
+    commands: ["git push --force", "git push --force-with-lease"],
+    track: "main",
+    createRepository: () =>
+      prepareRepository([
+        'git commit -m "Light the lamp"',
+        'git commit -m "Hear a knock"',
+        'git commit -m "Sweep the porch"',
+        'git commit -m "Hang a wreath"',
+        `git remote add origin ${REMOTE_URL}`,
+        "git push -u origin main",
+        "git reset --hard HEAD~2",
+        'git commit -m "Open the door"',
+      ]),
+    steps: [
+      {
+        story:
+          "It's late. You moved `main` back two commits to try something, forgot about it, and made a new commit. Now GitHub refuses your push, and a stranger on the internet says `--force` always works.",
+        task: "Make the mistake on purpose: push `main` with `--force`.",
+        getSolution: () => ["git push --force"],
+        isComplete: ({ repository }) =>
+          repository.remote?.branches.main === repository.branches.main &&
+          !hasCommitOn(repository, "main", "Hang a wreath"),
+        outcome:
+          "It worked, and that's the problem. `--force` makes GitHub match your copy, no matter what was there. The porch and the wreath, which your teammate made, are gone from GitHub.",
+      },
+      {
+        story:
+          "Breathe. Your machine had those commits a moment ago, and Git doesn't throw commits away that quickly. The reflog knows every place `HEAD` has been.",
+        task: "Open the reflog.",
+        getSolution: () => ["git reflog"],
+        isComplete: ({ lastCommand }) => lastCommand === "git reflog",
+        outcome:
+          "Read it from the top. `HEAD@{0}` is your new commit and `HEAD@{1}` is the reset. `HEAD@{2}` is where `main` was before all this, with the wreath in place.",
+      },
+      {
+        story: "A hard reset can take `main` to any commit, and that includes the ones in the void.",
+        task: "Reset `main` to where it was before the accident.",
+        getSolution: () => ["git reset --hard HEAD@{2}"],
+        isComplete: ({ repository }) =>
+          isOnBranch(repository, "main") && hasCommitOn(repository, "main", "Hang a wreath"),
+        outcome:
+          "Your teammate's commits are back on your machine. Now your own commit is the one in the void.",
+      },
+      {
+        story:
+          "Copy your commit back on top with `git cherry-pick`. After that GitHub has to be overwritten once more, this time to repair it. `--force-with-lease` is the careful way: it only goes ahead if GitHub is still as you last saw it.",
+        task: "Cherry-pick “Open the door”, then push with `--force-with-lease`.",
+        getSolution: (repository) => [
+          `git cherry-pick ${findCommitId(repository, "Open the door")}`,
+          "git push --force-with-lease",
+        ],
+        isComplete: ({ repository }) =>
+          repository.remote?.branches.main === repository.branches.main &&
+          hasCommitOn(repository, "main", "Hang a wreath") &&
+          hasCommitOn(repository, "main", "Open the door"),
+        outcome: "Everyone's work is on GitHub again, in one line. Your teammate never noticed.",
+      },
+      {
+        story:
+          "See what being careful buys you. You'd rather have the door closed after all, so you drop that commit. What you don't know is that a teammate has just pushed.",
+        task: "Drop your last commit with a hard reset, then push with `--force-with-lease`.",
+        prepare: (repository) =>
+          pushAsTeammate(repository, "main", "Feed the cat", {
+            path: "cat.txt",
+            content: "Purring.",
+          }),
+        getSolution: () => ["git reset --hard HEAD~1", "git push --force-with-lease"],
+        isComplete: ({ lastCommand, lastCommandSucceeded }) =>
+          /^git push\b.*--force-with-lease/.test(lastCommand) && !lastCommandSucceeded,
+        outcome:
+          "Rejected, because GitHub has moved since you last looked. A plain `--force` would have erased your teammate's commit without a word.",
+      },
+      {
+        story:
+          "The door is part of the shared history now, so erasing it is off the table. Take what's new, and cancel the door out with a new commit instead.",
+        task: "Pull, revert “Open the door”, and push.",
+        getSolution: () => ["git pull", "git revert HEAD~1", "git push"],
+        isComplete: ({ repository }) =>
+          repository.remote?.branches.main === repository.branches.main &&
+          hasCommitOn(repository, "main", "Feed the cat") &&
+          hasCommitOn(repository, "main", 'Revert "Open the door"'),
+        outcome:
+          "The door is closed, the cat is fed, and nobody lost anything. On a branch that others use, undo with `git revert` and keep force for branches that are yours alone.",
+      },
+    ],
+    lessons: [
+      { command: "git push --force", meaning: "Make GitHub match your copy, whatever was there" },
+      {
+        command: "git push --force-with-lease",
+        meaning: "The same, unless someone pushed since you last looked",
+      },
+      { command: "git reset --hard HEAD@{2}", meaning: "Go back to where the reflog says you were" },
+      { command: "git revert <commit>", meaning: "Undo something that others already have" },
+    ],
+  },
+  {
+    slug: "somebody-elses-house",
+    title: "Somebody else's house",
+    summary: "Improve a project that isn't yours, from your own fork.",
+    commands: ["git remote add upstream", "git fetch upstream", "git pull upstream main"],
+    track: "main",
+    createRepository: createForkedRepository,
+    steps: [
+      {
+        story:
+          "A neighbor's project has a loose step, and you'd like to fix it. You can't push to their repository, so you pressed “Fork” on GitHub to get a copy of your own, and cloned that. Your fork is `origin`. The original has no name on your machine yet.",
+        task: `Add the original as a remote called \`upstream\`. It's at \`${ORIGINAL_URL}\`.`,
+        getSolution: () => [`git remote add upstream ${ORIGINAL_URL}`],
+        isComplete: ({ repository }) => repository.original?.isConnected ?? false,
+        outcome:
+          "Two remotes, two roles: you write to `origin` and only read from `upstream`. If you ever mix them up, `git remote -v` lists both.",
+      },
+      {
+        story:
+          "Look at the two copies on GitHub. The neighbor planted a rosebush after you made your fork, and your fork didn't notice. A fork never updates by itself.",
+        task: "Fetch what's new in the original.",
+        getSolution: () => ["git fetch upstream"],
+        isComplete: ({ repository }) =>
+          repository.remoteTracking["upstream/main"] === repository.original?.branches.main,
+        outcome:
+          "The rosebush is on your machine, marked `upstream/main`. Your own `main` and your fork are still where they were.",
+      },
+      {
+        story: "Before you start on something new, bring your side up to date. First your machine, then your fork.",
+        task: "Merge `upstream/main` into `main`, then push.",
+        getSolution: () => ["git merge upstream/main", "git push"],
+        isComplete: ({ repository }) =>
+          repository.branches.main === repository.original?.branches.main &&
+          repository.remote?.branches.main === repository.branches.main,
+        outcome:
+          "All three are the same again. Next time, `git pull upstream main` does the fetch and the merge in one go.",
+      },
+      {
+        story:
+          "Now the loose step. Work on a branch, and keep `main` as a clean copy of the original. That way it can always catch up without a merge.",
+        task: "Create the branch `fix-the-step`, commit to it, and push it to your fork.",
+        getSolution: () => [
+          "git switch -c fix-the-step",
+          'git commit -m "Fix the loose step"',
+          "git push -u origin fix-the-step",
+        ],
+        isComplete: ({ repository }) =>
+          countCommitsOn(repository, "fix-the-step") > countCommitsOn(repository, "main") &&
+          repository.remote?.branches["fix-the-step"] === repository.branches["fix-the-step"],
+        outcome:
+          "Your fork has the fix. The original has no idea, and it wouldn't have let you push there anyway.",
+      },
+      {
+        story:
+          "This is what pull requests were made for. From a fork, `gh` opens them in the original: please pull this branch from my copy into yours.",
+        task: "Open a pull request with a title.",
+        getSolution: () => ['gh pr create --title "Fix the loose step"'],
+        isComplete: ({ repository }) => (repository.original?.pullRequests.length ?? 0) > 0,
+        outcome:
+          "It's in the neighbor's hands now. They can ask for changes, and every commit you push to the branch shows up there. Only they can merge it.",
+      },
+      {
+        story:
+          "The neighbor likes it and merged it. Your fix is part of the original, but your own `main` is behind again.",
+        task: "Switch to `main`, pull it from `upstream`, and push it to your fork.",
+        prepare: mergeAsOwner,
+        getSolution: () => ["git switch main", "git pull upstream main", "git push"],
+        isComplete: ({ repository }) =>
+          isOnBranch(repository, "main") &&
+          repository.branches.main === repository.original?.branches.main &&
+          repository.remote?.branches.main === repository.branches.main,
+        outcome:
+          "Your work is in somebody else's house, and you never needed a key. Most open source projects take in changes this way.",
+      },
+    ],
+    lessons: [
+      { command: "git remote add upstream <url>", meaning: "Get to know the original" },
+      { command: "git fetch upstream", meaning: "See what's new there" },
+      { command: "git pull upstream main", meaning: "Bring your main up to date with it" },
+      { command: "git push", meaning: "Pass that on to your fork" },
+      { command: 'gh pr create --title "…"', meaning: "Offer your branch to the original" },
     ],
   },
 ];

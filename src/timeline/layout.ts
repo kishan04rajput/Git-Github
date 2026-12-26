@@ -1,6 +1,6 @@
-import { getAncestors, sortByAge } from "@/git/repository";
+import { getAncestors, getSubject, sortByAge } from "@/git/repository";
 import type { CommitStore } from "@/git/types";
-import type { GraphLabel, GraphView } from "./graph-view";
+import { getStrandName, type GraphLabel, type GraphView } from "./graph-view";
 
 export interface PlacedCommit {
   id: string;
@@ -91,8 +91,9 @@ export function layOutTimeline(view: GraphView): TimelineLayout {
     }
   };
 
-  for (const { name, commitId, kind, change } of orderLabels(view.labels)) {
-    const strand = kind === "remote-branch" ? name.replace(/^origin\//, "") : name;
+  for (const label of orderLabels(view.labels)) {
+    const { commitId, kind, change } = label;
+    const strand = getStrandName(label);
     const chain = collectChain(commitId, kind === "tag" ? commits[commitId].bornOn : strand);
     if (!chain) continue;
     const parentLane = change === "arriving" ? findLaneToContinue(chain) : undefined;
@@ -124,7 +125,7 @@ export function layOutTimeline(view: GraphView): TimelineLayout {
     commits: orderedIds.map((commitId) => ({
       id: commitId,
       parents: commits[commitId].parents,
-      message: commits[commitId].message,
+      message: getSubject(commits[commitId].message),
       column: columns.get(commitId)!,
       lane: laneByCommit.get(commitId)!,
       strand: strandByCommit.get(commitId)!,
@@ -166,10 +167,11 @@ export function collectReachableIds({ commits, labels, head, preview }: GraphVie
  * Previewed labels come last, so they can't pull existing commits into another lane.
  */
 function orderLabels(labels: GraphLabel[]): GraphLabel[] {
-  const rank = ({ name, kind, change }: GraphLabel) => {
-    if (change === "arriving") return 5;
-    if (kind === "branch") return name === MAIN_BRANCH ? 0 : 2;
-    if (kind === "remote-branch") return name === `origin/${MAIN_BRANCH}` ? 1 : 3;
+  const rank = (label: GraphLabel) => {
+    const isMain = getStrandName(label) === MAIN_BRANCH;
+    if (label.change === "arriving") return 5;
+    if (label.kind === "branch") return isMain ? 0 : 2;
+    if (label.kind === "remote-branch") return isMain ? 1 : 3;
     return 4;
   };
   return [...labels].sort((first, second) => rank(first) - rank(second));

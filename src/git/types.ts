@@ -31,16 +31,30 @@ export interface Stash {
   tree: FileTree;
 }
 
-/** A merge, rebase, cherry-pick or revert that stopped because of a conflict. */
+/** One commit that a rebase, cherry-pick or revert applies again. */
+export interface ReplayStep {
+  action: "pick" | "reword" | "squash" | "fixup";
+  commitId: string;
+  /** Git asks for a message once this commit is in. */
+  opensEditor: boolean;
+}
+
+/** A merge, rebase, cherry-pick or revert that stopped for a conflict or a commit message. */
 export interface PendingOperation {
   kind: "merge" | "rebase" | "cherry-pick" | "revert";
   message: string;
   incomingCommitId: string;
   conflictedPaths: string[];
-  remainingCommitIds: string[];
+  /** The step that stopped, followed by the ones after it. Empty for a merge. */
+  unfinishedSteps: ReplayStep[];
   originalHead: Head;
   originalCommitId: string;
 }
+
+/** A file that Git opened in an editor. It waits until the file is saved. */
+export type OpenEditor =
+  | { file: "git-rebase-todo"; text: string; revision: string }
+  | { file: "COMMIT_EDITMSG"; text: string };
 
 export interface PullRequest {
   number: number;
@@ -57,6 +71,12 @@ export interface RemoteRepository {
   pullRequests: PullRequest[];
 }
 
+/** The repository that `remote` is a fork of. You can read it, but not push to it. */
+export interface OriginalRepository extends RemoteRepository {
+  /** Whether your machine knows it, by the name `upstream`. */
+  isConnected: boolean;
+}
+
 export interface Repository {
   isInitialized: boolean;
   commits: CommitStore;
@@ -71,7 +91,11 @@ export interface Repository {
   /** Newest entry first, so `stash@{n}` is `stashes[n]`. */
   stashes: readonly Stash[];
   pendingOperation: PendingOperation | null;
+  editor: OpenEditor | null;
+  /** Your own repository on GitHub, by the name `origin`. */
   remote: RemoteRepository | null;
+  /** Only set when `remote` is a fork. */
+  original: OriginalRepository | null;
   /** Last known position of each remote branch, keyed like `origin/main`. */
   remoteTracking: Readonly<Record<string, string>>;
   /** Local branches that were pushed with `-u`. */

@@ -11,7 +11,7 @@ import { useCommandPreview } from "@/session/use-command-preview";
 import { focusOnDesktop, useTypist } from "@/session/use-typist";
 import { RichText } from "./rich-text";
 import { Stage } from "./stage";
-import { Terminal } from "./terminal";
+import { Terminal, type TerminalInput } from "./terminal";
 
 export function LessonPlayer({ slug }: { slug: string }) {
   const chapter = findChapter(slug)!;
@@ -22,16 +22,15 @@ export function LessonPlayer({ slug }: { slug: string }) {
   );
   /** A new key replays the opening of the timeline after a restart. */
   const [attempt, setAttempt] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<TerminalInput>(null);
   const storyEndRef = useRef<HTMLDivElement>(null);
 
-  const submit = useCallback(
-    (input: string) =>
-      dispatch(input.trim() === "" ? { type: "continue" } : { type: "submit", input }),
-    [],
-  );
-  const { input, isTyping, changeInput, insertWord, typeCommands, stopTyping } = useTypist(submit);
   const { repository } = session.terminal;
+  const submit = useCallback((input: string) => dispatch({ type: "submit", input }), []);
+  const { input, isTyping, changeInput, insertWord, typeCommands, stopTyping } = useTypist(
+    submit,
+    repository.editor,
+  );
   const step = chapter.steps[session.stepIndex];
   const preview = useCommandPreview(repository, isTyping ? "" : input);
 
@@ -132,12 +131,13 @@ export function LessonPlayer({ slug }: { slug: string }) {
         <Terminal
           entries={session.terminal.entries}
           location={describeLocation(repository)}
+          editor={repository.editor}
           input={input}
           inputRef={inputRef}
           onInputChange={changeInput}
           onSubmit={(submittedInput) => {
             submit(submittedInput);
-            changeInput("");
+            if (!repository.editor) changeInput("");
           }}
           preview={preview}
           greeting="Type your command here and press Enter."

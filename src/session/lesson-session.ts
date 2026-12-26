@@ -31,6 +31,10 @@ export function updateLesson(
         ? { ...session, isFinished: true }
         : enterStep(session.terminal, chapter, session.stepIndex + 1);
     case "submit": {
+      // Enter on an empty prompt moves the story along.
+      if (action.input.trim() === "" && !session.terminal.repository.editor) {
+        return updateLesson(chapter, session, { type: "continue" });
+      }
       const terminal = submitCommand(session.terminal, action.input);
       const isStepComplete =
         session.isStepComplete || chapter.steps[session.stepIndex].isComplete(terminal);

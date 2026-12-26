@@ -11,6 +11,7 @@ import {
   getChangedPaths,
   getCurrentBranch,
   getHeadTree,
+  getSubject,
   mergeTrees,
   requireHeadCommitId,
 } from "./repository";
@@ -80,7 +81,7 @@ const pushStash: Command = (repository, commandArguments) => {
   const message = values["--message"]?.trim();
   const description = message
     ? `On ${place}: ${message}`
-    : `WIP on ${place}: ${baseCommitId} ${repository.commits[baseCommitId].message}`;
+    : `WIP on ${place}: ${baseCommitId} ${getSubject(repository.commits[baseCommitId].message)}`;
   return succeed(
     {
       ...checkOutTree(repository, headTree),

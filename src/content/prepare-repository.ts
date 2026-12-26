@@ -13,3 +13,26 @@ export function prepareRepository(commands: string[]): Repository {
 export function findCommitId(repository: Repository, message: string): string {
   return Object.values(repository.commits).find((commit) => commit.message === message)!.id;
 }
+
+/**
+ * What is left to type for an interactive rebase, whatever Git has open right now.
+ * `actions` says which commits get another word than `pick`, by their message.
+ */
+export function typeInteractiveRebase(
+  repository: Repository,
+  command: string,
+  actions: Record<string, string>,
+  newMessage?: string,
+): string[] {
+  const { editor } = repository;
+  const messages = newMessage ? [newMessage] : [];
+  if (editor?.file === "COMMIT_EDITMSG") return messages;
+
+  const list = editor ?? runCommand(repository, command).repository.editor;
+  const editedText = (list?.text ?? "").replace(
+    /^pick (\S+) (.+)$/gm,
+    (line, commitId: string, message: string) =>
+      message in actions ? `${actions[message]} ${commitId} ${message}` : line,
+  );
+  return [...(editor ? [] : [command]), editedText, ...messages];
+}

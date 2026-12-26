@@ -6,7 +6,7 @@ import { createSession, submitCommand, type TerminalSession } from "./terminal-s
 
 export interface ChallengeSession {
   terminal: TerminalSession;
-  /** Counts only commands that change something, so looking around is free. */
+  /** Counts only commands that change something. Looking around and saving an editor are free. */
   changeCount: number;
   /** How many commands it took, once the goal is reached. */
   solvedIn: number | null;
@@ -41,7 +41,7 @@ export function updateChallenge(
     case "submit": {
       const terminal = submitCommand(session.terminal, action.input);
       if (terminal.repository === session.terminal.repository) return { ...session, terminal };
-      const changeCount = session.changeCount + 1;
+      const changeCount = session.changeCount + (session.terminal.repository.editor ? 0 : 1);
       const isSolved = describeDifferences(terminal.repository, createGoal(challenge)).length === 0;
       return {
         ...session,
@@ -62,7 +62,11 @@ export function createGoal(challenge: Challenge): Repository {
 }
 
 export function countShortestAnswer(challenge: Challenge): number {
-  return challenge.getSolution(challenge.createRepository()).length;
+  const start = startChallenge(challenge);
+  return challenge
+    .getSolution(start.terminal.repository)
+    .reduce((session, input) => updateChallenge(challenge, session, { type: "submit", input }), start)
+    .changeCount;
 }
 
 export function describeCommandCount(count: number): string {
