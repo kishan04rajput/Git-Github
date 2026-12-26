@@ -1,5 +1,6 @@
 import { parseArguments, succeed, toOutput, type Command } from "./command-helpers";
 import { continuePendingOperation } from "./history-commands";
+import { isIgnored } from "./ignore";
 import {
   addCommit,
   getChangedPaths,
@@ -10,7 +11,7 @@ import {
   moveHead,
   requireHeadCommitId,
 } from "./repository";
-import { CommandError, type FileTree, type Repository } from "./types";
+import { CommandError, type FileTree, type OutputLine, type Repository } from "./types";
 
 export const initialize: Command = (repository) => {
   if (repository.isInitialized) {
@@ -46,12 +47,22 @@ export const stageFiles: Command = (repository, commandArguments) => {
     aliases: { "-A": "--all" },
   });
   if (flags.has("--all") || positionals.includes(".")) {
-    return succeed({ ...repository, index: repository.workingTree });
+    return succeed(stageEverything(repository));
   }
   if (positionals.length === 0) {
     throw new CommandError(
       "Nothing specified, nothing added.",
       "Name a file, or use git add . to stage everything.",
+    );
+  }
+
+  const ignoredPaths = positionals.filter(
+    (path) => path in repository.workingTree && isIgnored(repository, path),
+  );
+  if (ignoredPaths.length > 0) {
+    throw new CommandError(
+      ["The following paths are ignored by your .gitignore file:", ...ignoredPaths].join("\n"),
+      "Take them out of .gitignore if you want Git to track them.",
     );
   }
 
@@ -68,11 +79,150 @@ export const stageFiles: Command = (repository, commandArguments) => {
   return succeed({ ...repository, index });
 };
 
+/** What `git add .` does: every change, except for ignored files. */
+function stageEverything(repository: Repository): Repository {
+  return {
+    ...repository,
+    index: Object.fromEntries(
+      Object.entries(repository.workingTree).filter(([path]) => !isIgnored(repository, path)),
+    ),
+  };
+}
+
+export const showDiff: Command = (repository, commandArguments) => {
+  const { flags, positionals } = parseArguments(commandArguments, {
+    flags: ["--staged"],
+    aliases: { "--cached": "--staged" },
+  });
+  const { index, workingTree } = repository;
+  const [before, after] = flags.has("--staged")
+    ? [getHeadTree(repository), index]
+    : [index, workingTree];
+  const unknownPath = positionals.find(
+    (path) => path !== "." && !(path in before) && !(path in after),
+  );
+  if (unknownPath) {
+    throw new CommandError(
+      `fatal: '${unknownPath}' is not a file in this project`,
+      "Name a file, or use git diff alone to see every edit.",
+    );
+  }
+
+  const changedPaths = getChangedPaths(before, after).filter(
+    (path) =>
+      // Files that were never added are left out, exactly like in real Git.
+      (flags.has("--staged") || path in index) &&
+      (positionals.length === 0 || positionals.includes(".") || positionals.includes(path)),
+  );
+  if (
+    changedPaths.length === 0 &&
+    !flags.has("--staged") &&
+    getFileChanges(repository).unstagedPaths.length > 0
+  ) {
+    return succeed(repository, "New files don't show up here until you git add them.", "hint");
+  }
+  return {
+    repository,
+    succeeded: true,
+    output: changedPaths.flatMap((path) => describeEdit(path, before[path], after[path])),
+  };
+};
+
+function describeEdit(
+  path: string,
+  before: string | undefined,
+  after: string | undefined,
+): OutputLine[] {
+  const oldLines = before ? before.split("\n") : [];
+  const newLines = after ? after.split("\n") : [];
+  const shortestLength = Math.min(oldLines.length, newLines.length);
+  let sameAtStart = 0;
+  while (sameAtStart < shortestLength && oldLines[sameAtStart] === newLines[sameAtStart]) {
+    sameAtStart += 1;
+  }
+  let sameAtEnd = 0;
+  while (
+    sameAtEnd < shortestLength - sameAtStart &&
+    oldLines[oldLines.length - 1 - sameAtEnd] === newLines[newLines.length - 1 - sameAtEnd]
+  ) {
+    sameAtEnd += 1;
+  }
+
+  const toLines = (lines: string[], sign: string, tone: OutputLine["tone"]): OutputLine[] =>
+    lines.map((line) => ({ text: `${sign}${line}`, tone }));
+  return [
+    ...toOutput(`diff --git a/${path} b/${path}`),
+    ...toOutput(before === undefined ? "new file" : after === undefined ? "deleted file" : ""),
+    ...toLines(oldLines.slice(0, sameAtStart), " ", "plain"),
+    ...toLines(oldLines.slice(sameAtStart, oldLines.length - sameAtEnd), "-", "error"),
+    ...toLines(newLines.slice(sameAtStart, newLines.length - sameAtEnd), "+", "success"),
+    ...toLines(oldLines.slice(oldLines.length - sameAtEnd), " ", "plain"),
+  ];
+}
+
+export const restoreFiles: Command = (repository, commandArguments) => {
+  const { flags, positionals } = parseArguments(commandArguments, {
+    flags: ["--staged"],
+    aliases: { "-S": "--staged" },
+  });
+  if (positionals.length === 0) {
+    throw new CommandError(
+      "fatal: you must specify path(s) to restore",
+      "Name a file, or use git restore . for every tracked file.",
+    );
+  }
+  if (flags.has("--staged")) requireHeadCommitId(repository);
+
+  const { index } = repository;
+  const source = flags.has("--staged") ? getHeadTree(repository) : index;
+  const knownPaths = Object.keys({ ...source, ...index });
+  const paths = positionals.includes(".") ? knownPaths : positionals;
+  const unknownPath = paths.find((path) => !knownPaths.includes(path));
+  if (unknownPath) {
+    throw new CommandError(
+      `error: pathspec '${unknownPath}' did not match any file(s) known to git`,
+      unknownPath in repository.workingTree
+        ? "Git has no earlier version of this file, because it was never added."
+        : undefined,
+    );
+  }
+  const conflictedPath = getUnresolvedPaths(repository).find((path) => paths.includes(path));
+  if (conflictedPath) {
+    throw new CommandError(
+      `error: path '${conflictedPath}' is unmerged`,
+      "Settle the conflict first: write the version you want, then git add it.",
+    );
+  }
+
+  const target = flags.has("--staged") ? "index" : "workingTree";
+  const restoredTree: Record<string, string> = { ...repository[target] };
+  for (const path of paths) {
+    if (path in source) restoredTree[path] = source[path];
+    else delete restoredTree[path];
+  }
+  return succeed({ ...repository, [target]: restoredTree });
+};
+
+/** Sorts every change by where it is: staged, not staged yet, or in conflict. */
+export function getFileChanges(repository: Repository) {
+  const { index, workingTree } = repository;
+  const conflictedPaths = getUnresolvedPaths(repository);
+  const isUnresolved = (path: string) => conflictedPaths.includes(path);
+  return {
+    conflictedPaths,
+    stagedPaths: getChangedPaths(getHeadTree(repository), index).filter(
+      (path) => !isUnresolved(path),
+    ),
+    unstagedPaths: getChangedPaths(index, workingTree).filter(
+      (path) => !isUnresolved(path) && !isIgnored(repository, path),
+    ),
+  };
+}
+
 export const showStatus: Command = (repository) => {
   const { index, workingTree, pendingOperation } = repository;
   const headTree = getHeadTree(repository);
-  const conflictedPaths = getUnresolvedPaths(repository);
-  const isUnresolved = (path: string) => conflictedPaths.includes(path);
+  const { stagedPaths, unstagedPaths, conflictedPaths } = getFileChanges(repository);
   const currentBranch = getCurrentBranch(repository);
   const headCommitId = getHeadCommitId(repository);
 
@@ -86,8 +236,6 @@ export const showStatus: Command = (repository) => {
     );
   }
 
-  const stagedPaths = getChangedPaths(headTree, index).filter((path) => !isUnresolved(path));
-  const unstagedPaths = getChangedPaths(index, workingTree).filter((path) => !isUnresolved(path));
   const modifiedPaths = unstagedPaths.filter((path) => path in index);
   const untrackedPaths = unstagedPaths.filter((path) => !(path in index));
 
@@ -169,7 +317,7 @@ export const commitChanges: Command = (repository, commandArguments) => {
   }
   if (!hasStagedChanges() && !flags.has("--allow-empty")) {
     const hasUnstagedChanges =
-      getChangedPaths(repository.index, repository.workingTree).length > 0;
+      getChangedPaths(repository.index, stageEverything(repository).index).length > 0;
     throw new CommandError(
       hasUnstagedChanges
         ? "no changes added to commit"
@@ -221,8 +369,9 @@ function stageTrackedFiles(repository: Repository): Repository {
 
 /** Uses the person's own edits when there are any, otherwise makes up a file. */
 function stageInventedChange(repository: Repository, message: string): Repository {
-  if (getChangedPaths(repository.index, repository.workingTree).length > 0) {
-    return { ...repository, index: repository.workingTree };
+  const stagedRepository = stageEverything(repository);
+  if (getChangedPaths(repository.index, stagedRepository.index).length > 0) {
+    return stagedRepository;
   }
   const path = `moment-${repository.sequence + 1}.txt`;
   return {

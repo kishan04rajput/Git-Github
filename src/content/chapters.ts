@@ -1,8 +1,11 @@
+import { writeFile } from "@/git/file-commands";
+import { isIgnored } from "@/git/ignore";
 import { pushAsTeammate } from "@/git/remote-commands";
 import {
   createRepository,
   getAncestors,
   getHeadCommitId,
+  getHeadTree,
   hasConflictMarkers,
   isAncestor,
 } from "@/git/repository";
@@ -110,6 +113,92 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
+    slug: "before-it-counts",
+    title: "Before it counts",
+    summary: "Check an edit, undo it, and keep private files out.",
+    commands: ["git diff", "git restore", ".gitignore"],
+    track: "main",
+    createRepository: () => ({
+      ...prepareRepository([
+        'echo "The lamp is lit." > story.txt',
+        'git commit -m "Light the lamp"',
+        'echo "The lamp is lit. Someone knocks." > story.txt',
+        'git commit -m "Hear a knock"',
+        'echo "The lamp is lit. A bear knocks." > story.txt',
+      ]),
+      // This chapter is about choosing what to stage, so nothing may do it for you.
+      stagesChangesAutomatically: false,
+    }),
+    steps: [
+      {
+        story:
+          "You changed `story.txt` in a hurry and can't remember what you wrote. `git diff` puts the old and new version next to each other.",
+        task: "Show what you changed.",
+        getSolution: () => ["git diff"],
+        isComplete: ({ lastCommand, lastCommandSucceeded }) =>
+          lastCommandSucceeded && /^git diff\b/.test(lastCommand),
+        outcome:
+          "The line with `-` is how it was, and the line with `+` is how it is now. A bear? You must have been nervous.",
+      },
+      {
+        story: "It was a better story without the bear. `git restore` brings back the last version Git knows.",
+        task: "Throw away your edit to `story.txt`.",
+        getSolution: () => ["git restore story.txt"],
+        isComplete: ({ repository }) =>
+          repository.workingTree["story.txt"] === getHeadTree(repository)["story.txt"],
+        outcome:
+          "The file is back to how you committed it. Be careful with this one: Git never recorded the bear, so nothing can bring it back.",
+      },
+      {
+        story:
+          "You write a better line. You also keep a private `diary.txt` in the same folder. More knocking, no time, so you stage everything at once.",
+        task: "Stage every change with a dot instead of a file name.",
+        prepare: (repository) =>
+          writeFile(
+            writeFile(repository, "story.txt", "The lamp is lit. Someone knocks twice."),
+            "diary.txt",
+            "I was too scared to open the door.",
+          ),
+        getSolution: () => ["git add ."],
+        isComplete: ({ repository }) => "diary.txt" in repository.index,
+        outcome:
+          "Look at the list of staged files. Your diary is about to become part of the history.",
+      },
+      {
+        story: "Nothing is recorded yet, so you can still take it out. `git restore` does that too, if you add `--staged`.",
+        task: "Unstage `diary.txt`, but keep the file.",
+        getSolution: () => ["git restore --staged diary.txt"],
+        isComplete: ({ repository }) => !("diary.txt" in repository.index),
+        outcome:
+          "With `--staged`, only the staging area changes. The diary is still on your disk, every word of it.",
+      },
+      {
+        story:
+          "You'll be in a hurry again one day. A file called `.gitignore` lists everything Git should leave alone.",
+        task: "Write `diary.txt` into a file called `.gitignore`.",
+        getSolution: () => ['echo "diary.txt" > .gitignore'],
+        isComplete: ({ repository }) => isIgnored(repository, "diary.txt"),
+        outcome:
+          "The diary vanished from the list of edits. This only works for files Git isn't tracking yet, so set it up early. Passwords and keys belong in there too.",
+      },
+      {
+        story: "Now the quick way is safe.",
+        task: "Stage everything again and commit it.",
+        getSolution: () => ["git add .", 'git commit -m "Hear a second knock"'],
+        isComplete: ({ repository }) => ".gitignore" in getHeadTree(repository),
+        outcome:
+          "Your story and the `.gitignore` file are in, and the diary stayed out. Everyone who gets a copy of this project will ignore the same files.",
+      },
+    ],
+    lessons: [
+      { command: "git diff", meaning: "See edits you haven't staged" },
+      { command: "git diff --staged", meaning: "See what the next commit will contain" },
+      { command: "git restore <file>", meaning: "Throw away an edit for good" },
+      { command: "git restore --staged <file>", meaning: "Unstage a file and keep the edit" },
+      { command: ".gitignore", meaning: "List the files Git should leave alone" },
+    ],
+  },
+  {
     slug: "a-second-timeline",
     title: "A second timeline",
     summary: "Try an idea without touching the original.",
@@ -173,6 +262,77 @@ export const CHAPTERS: Chapter[] = [
       { command: "git branch <name>", meaning: "Put a new label on this commit" },
       { command: "git switch <name>", meaning: "Move to another branch" },
       { command: "git switch -c <name>", meaning: "Create a branch and move to it" },
+    ],
+  },
+  {
+    slug: "hold-that-thought",
+    title: "Hold that thought",
+    summary: "Put half-finished work aside and pick it up later.",
+    commands: ["git stash", "git stash pop"],
+    track: "main",
+    createRepository: () =>
+      prepareRepository([
+        'echo "The door is brown." > door.txt',
+        'git commit -m "Describe the door"',
+        "git switch -c paint-door",
+        'echo "The door is sanded." > door.txt',
+        'git commit -m "Sand the door"',
+        'echo "The door is half green." > door.txt',
+      ]),
+    steps: [
+      {
+        story:
+          "You're halfway through painting the door when the bell rings. The answer has to go on `main`, but your brush is still wet.",
+        task: "Try to switch to `main`.",
+        getSolution: () => ["git switch main"],
+        isComplete: ({ lastCommand, lastCommandSucceeded }) =>
+          /^git (switch|checkout) main$/.test(lastCommand) && !lastCommandSucceeded,
+        outcome:
+          "Git refuses. `door.txt` is different on `main`, so switching would wipe out your half-painted version.",
+      },
+      {
+        story:
+          "It isn't worth a commit yet. Git has a shelf for moments like this, and it's called the stash.",
+        task: "Put your unfinished work on the shelf.",
+        getSolution: () => ["git stash"],
+        isComplete: ({ repository }) => repository.stashes.length > 0,
+        outcome:
+          "Your files are back to the last commit, and the half-green door is on the shelf. The timeline didn't change, because a stash doesn't belong to any branch.",
+      },
+      {
+        story: "Your hands are free. Go and see who it is.",
+        task: "Switch to `main` and commit something there.",
+        getSolution: () => ["git switch main", 'git commit -m "Answer the doorbell"'],
+        isComplete: ({ repository }) => countCommitsOn(repository, "main") >= 2,
+        outcome: "Done, and no wet paint on `main`.",
+      },
+      {
+        story: "Back to the door. Popping takes the newest thing off the shelf and puts it in your files.",
+        task: "Switch to `paint-door` and pop the stash.",
+        getSolution: () => ["git switch paint-door", "git stash pop"],
+        isComplete: ({ repository }) =>
+          isOnBranch(repository, "paint-door") &&
+          repository.stashes.length === 0 &&
+          repository.workingTree["door.txt"] !== getHeadTree(repository)["door.txt"],
+        outcome:
+          "Exactly as you left it, and the shelf is empty again. If you stash more than once, `git stash list` shows what's up there.",
+      },
+      {
+        story: "This time nobody interrupts you.",
+        task: "Finish `door.txt` and commit it.",
+        getSolution: () => [
+          'echo "The door is green." > door.txt',
+          'git commit -m "Paint the door green"',
+        ],
+        isComplete: ({ repository }) => countCommitsOn(repository, "paint-door") >= 3,
+        outcome:
+          "Stashes are easy to forget, so use them for minutes, not weeks. For anything longer, commit it on a branch.",
+      },
+    ],
+    lessons: [
+      { command: "git stash", meaning: "Put unfinished work aside" },
+      { command: "git stash list", meaning: "See what you have put aside" },
+      { command: "git stash pop", meaning: "Take the newest one back" },
     ],
   },
   {
@@ -308,6 +468,81 @@ export const CHAPTERS: Chapter[] = [
       { command: "git add <file>", meaning: "Mark a conflict as resolved" },
       { command: "git commit", meaning: "Finish the merge" },
       { command: "git merge --abort", meaning: "Go back to before the merge" },
+    ],
+  },
+  {
+    slug: "visit-the-past",
+    title: "Visit the past",
+    summary: "Stand in an old commit, and give one a name that stays.",
+    commands: ["git switch --detach", "git tag"],
+    track: "main",
+    createRepository: () =>
+      prepareRepository([
+        'echo "The lamp is lit." > story.txt',
+        'git commit -m "Light the lamp"',
+        'echo "The lamp is lit. Someone knocks." > story.txt',
+        'git commit -m "Hear a knock"',
+        'echo "The lamp is lit. The door is open." > story.txt',
+        'git commit -m "Open the door"',
+        'echo "The lamp is lit. A stranger smiles." > story.txt',
+        'git commit -m "Meet a stranger"',
+      ]),
+    steps: [
+      {
+        story:
+          "You'd like to see the evening as it was before you opened the door. `HEAD~2` means two commits before the one you're on.",
+        task: "Visit that commit with `git switch --detach`.",
+        getSolution: () => ["git switch --detach HEAD~2"],
+        isComplete: ({ repository }) =>
+          repository.head.kind === "detached" &&
+          getHeadCommit(repository)?.message === "Hear a knock",
+        outcome:
+          "`HEAD` left `main` and now sits on the commit itself. Git calls this a detached `HEAD`. It sounds alarming, but it only means you're not on a branch.",
+      },
+      {
+        story: "Your files travelled back with you.",
+        task: "Read `story.txt`.",
+        getSolution: () => ["cat story.txt"],
+        isComplete: ({ lastCommand }) => lastCommand === "cat story.txt",
+        outcome: "Someone knocks, and that's where it ends. The door hasn't been opened yet.",
+      },
+      {
+        story: "What if you had kept quiet? You're standing right there, so try it.",
+        task: "Commit something from here.",
+        getSolution: () => ['git commit -m "Stay quiet"'],
+        isComplete: ({ repository }) =>
+          repository.head.kind === "detached" &&
+          !isAncestor(
+            repository.commits,
+            repository.head.commitId,
+            repository.branches.main,
+          ),
+        outcome:
+          "The timeline split, but no branch label came along. Only `HEAD` holds this commit, so if you left now, it would fall into the void.",
+      },
+      {
+        story: "A branch is all it takes to keep it.",
+        task: "Create a branch called `what-if` here and switch to it.",
+        getSolution: () => ["git switch -c what-if"],
+        isComplete: ({ repository }) => isOnBranch(repository, "what-if"),
+        outcome: "Now it's an ordinary branch, and you can come and go as you like.",
+      },
+      {
+        story:
+          "You'll want to find the night of the knock again. Counting back with `HEAD~2` stops working as soon as you commit, so give that moment a name.",
+        task: "Go back to `main` and tag `HEAD~2` as `first-night`.",
+        getSolution: () => ["git switch main", "git tag first-night HEAD~2"],
+        isComplete: ({ repository }) =>
+          repository.commits[repository.tags["first-night"]]?.message === "Hear a knock",
+        outcome:
+          "A branch moves with every commit, but a tag stays where you put it. Teams tag the versions they release, with names like `v1.0`.",
+      },
+    ],
+    lessons: [
+      { command: "git switch --detach <commit>", meaning: "Visit a commit without a branch" },
+      { command: "git switch -c <name>", meaning: "Keep what you did there" },
+      { command: "git switch <branch>", meaning: "Come back to a branch" },
+      { command: "git tag <name> <commit>", meaning: "Name a commit for good" },
     ],
   },
   {

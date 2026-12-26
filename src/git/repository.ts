@@ -19,6 +19,7 @@ export function createRepository(
     workingTree: {},
     index: {},
     reflog: [],
+    stashes: [],
     pendingOperation: null,
     remote: null,
     remoteTracking: {},
