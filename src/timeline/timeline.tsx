@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { getLabelKey, HEAD_KEY, measureTimeline } from "./geometry";
+import { ARRIVING_HEAD_KEY, getLabelKey, HEAD_KEY, measureTimeline } from "./geometry";
 import { describeView, type GraphView } from "./graph-view";
 import { layOutTimeline } from "./layout";
 import { getStrandColor, VOID_COLOR } from "./palette";
@@ -63,6 +63,7 @@ export function Timeline({ view, name, onSelectCommit, className = "" }: Timelin
       layout,
       geometry,
       headCommitId: view.head?.commitId ?? null,
+      focusedCommitId: view.preview?.headCommitId ?? view.head?.commitId ?? null,
     });
   }, [layout, geometry, view, stageSize]);
 
@@ -106,13 +107,16 @@ export function Timeline({ view, name, onSelectCommit, className = "" }: Timelin
               ? VOID_COLOR
               : getStrandColor(layout.strandNames, commit.strand);
             const isHead = view.head?.commitId === commit.id;
+            const isArriving = commit.change === "arriving";
             return (
               <button
                 key={commit.id}
                 type="button"
                 data-timeline-key={commit.id}
                 data-unreachable={commit.isUnreachable || undefined}
-                disabled={!onSelectCommit}
+                data-change={commit.change ?? undefined}
+                aria-hidden={isArriving || undefined}
+                disabled={!onSelectCommit || isArriving}
                 onClick={() => onSelectCommit?.(commit.id)}
                 aria-label={`${commit.isUnreachable ? "Unreachable commit" : "Commit"} ${commit.id}: ${commit.message}${onSelectCommit ? ". Insert its hash into the terminal" : ""}`}
                 className="commit group absolute left-0 top-0 opacity-0"
@@ -128,11 +132,15 @@ export function Timeline({ view, name, onSelectCommit, className = "" }: Timelin
           })}
           {view.labels.map((label) => {
             const strand = label.name.replace(/^origin\//, "");
-            const isCurrent = label.kind === "branch" && label.name === view.head?.branch;
+            const isCurrent =
+              label.kind === "branch" &&
+              label.name === view.head?.branch &&
+              label.change !== "arriving";
             return (
               <span
                 key={getLabelKey(label)}
                 data-timeline-key={getLabelKey(label)}
+                data-change={label.change}
                 className="pointer-events-none absolute left-0 top-0 opacity-0"
                 style={{ "--strand": getStrandColor(layout.strandNames, strand) } as CSSProperties}
               >
@@ -147,6 +155,15 @@ export function Timeline({ view, name, onSelectCommit, className = "" }: Timelin
           {view.head && (
             <span
               data-timeline-key={HEAD_KEY}
+              className="pointer-events-none absolute left-0 top-0 opacity-0"
+            >
+              <span className="label label-head">HEAD</span>
+            </span>
+          )}
+          {view.preview?.headCommitId && (
+            <span
+              data-timeline-key={ARRIVING_HEAD_KEY}
+              data-change="arriving"
               className="pointer-events-none absolute left-0 top-0 opacity-0"
             >
               <span className="label label-head">HEAD</span>

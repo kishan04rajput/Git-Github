@@ -2,20 +2,37 @@
 
 import { useMemo } from "react";
 import type { Repository } from "@/git/types";
-import { createLocalView, createRemoteView } from "@/timeline/graph-view";
+import { createLocalView, createRemoteView, type GraphView } from "@/timeline/graph-view";
+import { createPreviewView } from "@/timeline/preview-view";
 import { Timeline } from "@/timeline/timeline";
 import { ChangesTray } from "./changes-tray";
 
 interface StageProps {
   repository: Repository;
+  /** The repository after the command in the prompt, drawn as ghosts. */
+  previewedRepository?: Repository;
   onSelectCommit: (commitId: string) => void;
   className?: string;
 }
 
+const withPreview = (view: GraphView, nextView: GraphView | null | undefined) =>
+  nextView ? createPreviewView(view, nextView) : view;
+
 /** Your timeline, joined by GitHub's copy as soon as a remote is connected. */
-export function Stage({ repository, onSelectCommit, className = "" }: StageProps) {
-  const localView = useMemo(() => createLocalView(repository), [repository]);
-  const remoteView = useMemo(() => createRemoteView(repository), [repository]);
+export function Stage({
+  repository,
+  previewedRepository,
+  onSelectCommit,
+  className = "",
+}: StageProps) {
+  const localView = useMemo(
+    () => withPreview(createLocalView(repository), previewedRepository && createLocalView(previewedRepository)),
+    [repository, previewedRepository],
+  );
+  const remoteView = useMemo(() => {
+    const view = createRemoteView(repository);
+    return view && withPreview(view, previewedRepository && createRemoteView(previewedRepository));
+  }, [repository, previewedRepository]);
 
   return (
     <div className={`flex flex-col ${className}`}>

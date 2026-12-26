@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { OutputLine } from "@/git/types";
+import type { CommandPreview } from "@/session/command-preview";
 import type { TerminalEntry } from "@/session/terminal-session";
+import { RichText } from "./rich-text";
 
 interface TerminalProps {
   entries: TerminalEntry[];
@@ -13,6 +15,8 @@ interface TerminalProps {
   onSubmit: (input: string) => void;
   /** Shown while nothing has been typed yet. */
   greeting: string;
+  /** What the typed command would do. */
+  preview: CommandPreview | null;
   className?: string;
 }
 
@@ -31,6 +35,7 @@ export function Terminal({
   onInputChange,
   onSubmit,
   greeting,
+  preview,
   className = "",
 }: TerminalProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -40,7 +45,7 @@ export function Terminal({
   useEffect(() => {
     const scrollArea = scrollRef.current!;
     scrollArea.scrollTop = scrollArea.scrollHeight;
-  }, [entries]);
+  }, [entries, preview]);
 
   const recallCommand = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -104,9 +109,37 @@ export function Terminal({
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="go"
+          aria-describedby={preview ? "command-preview" : undefined}
           className="min-w-0 flex-1 bg-transparent py-1 text-base caret-gold outline-none"
         />
       </form>
+      {preview && <PreviewNote preview={preview} />}
+    </div>
+  );
+}
+
+function PreviewNote({ preview: { summary, resetOptions } }: { preview: CommandPreview }) {
+  return (
+    <div id="command-preview" className="mt-1 max-w-[70ch] font-sans text-ink-muted">
+      <p>
+        <span className="font-semibold text-ink">If you press Enter:</span>{" "}
+        <RichText text={summary || "Your files and history stay as they are."} />
+      </p>
+      {resetOptions.length > 0 && (
+        <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-t border-line pt-2">
+          {resetOptions.map(({ mode, isChosen, effect }) => (
+            <div key={mode} className={`contents ${isChosen ? "text-ink" : ""}`}>
+              <dt className={`font-mono ${isChosen ? "text-gold" : ""}`}>
+                {mode}
+                {isChosen && <span className="sr-only"> (this command)</span>}
+              </dt>
+              <dd>
+                <RichText text={effect} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
     </div>
   );
 }
