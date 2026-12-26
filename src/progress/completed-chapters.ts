@@ -1,19 +1,10 @@
 "use client";
 
 import { useMemo, useSyncExternalStore } from "react";
+import { createStoredText } from "./stored-text";
 
-const STORAGE_KEY = "gitTimeline.completed-chapters";
-const listeners = new Set<() => void>();
-/** Used when the browser blocks localStorage, for example in private windows. */
-let fallbackValue = "[]";
-
-function readStoredValue(): string {
-  try {
-    return localStorage.getItem(STORAGE_KEY) ?? fallbackValue;
-  } catch {
-    return fallbackValue;
-  }
-}
+const EMPTY_LIST = "[]";
+const storedSlugs = createStoredText("gitTimeline.completed-chapters", EMPTY_LIST);
 
 function parseSlugs(storedValue: string): string[] {
   try {
@@ -24,28 +15,17 @@ function parseSlugs(storedValue: string): string[] {
   }
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  window.addEventListener("storage", listener);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", listener);
-  };
-}
-
 export function markChapterCompleted(slug: string): void {
-  const slugs = parseSlugs(readStoredValue());
+  const slugs = parseSlugs(storedSlugs.read());
   if (slugs.includes(slug)) return;
-  fallbackValue = JSON.stringify([...slugs, slug]);
-  try {
-    localStorage.setItem(STORAGE_KEY, fallbackValue);
-  } catch {
-    // The in-memory value above still works until the page is closed.
-  }
-  listeners.forEach((listener) => listener());
+  storedSlugs.write(JSON.stringify([...slugs, slug]));
 }
 
 export function useCompletedChapters(): string[] {
-  const storedValue = useSyncExternalStore(subscribe, readStoredValue, () => "[]");
+  const storedValue = useSyncExternalStore(
+    storedSlugs.subscribe,
+    storedSlugs.read,
+    () => EMPTY_LIST,
+  );
   return useMemo(() => parseSlugs(storedValue), [storedValue]);
 }

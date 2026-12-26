@@ -24,6 +24,8 @@ export interface GraphView {
   /** Null for GitHub's copy: nobody is standing in it. */
   head: { commitId: string; branch: string | null } | null;
   preview?: GraphPreview;
+  /** Set for a goal: its hashes would never match the ones people get. */
+  hidesHashes?: boolean;
 }
 
 export function createLocalView(repository: Repository): GraphView {
@@ -44,19 +46,29 @@ export function createLocalView(repository: Repository): GraphView {
 export function createRemoteView(repository: Repository): GraphView | null {
   const { remote } = repository;
   if (!remote) return null;
-  // GitHub only shows what its branches can reach.
-  const reachableIds = new Set(
-    Object.values(remote.branches).flatMap((commitId) => [
-      ...getAncestors(remote.commits, commitId),
-    ]),
-  );
   return {
-    commits: Object.fromEntries(
-      Object.entries(remote.commits).filter(([commitId]) => reachableIds.has(commitId)),
-    ),
+    // GitHub only shows what its branches can reach.
+    commits: keepReachable(remote.commits, Object.values(remote.branches)),
     labels: toLabels(remote.branches, "branch"),
     head: null,
   };
+}
+
+/** What a challenge asks for, without the void that its answer may leave behind. */
+export function createGoalView(goal: Repository): GraphView {
+  const view = createLocalView(goal);
+  return {
+    ...view,
+    commits: keepReachable(view.commits, Object.values(goal.branches)),
+    hidesHashes: true,
+  };
+}
+
+function keepReachable(commits: CommitStore, startIds: string[]): CommitStore {
+  const reachableIds = new Set(startIds.flatMap((commitId) => [...getAncestors(commits, commitId)]));
+  return Object.fromEntries(
+    Object.entries(commits).filter(([commitId]) => reachableIds.has(commitId)),
+  );
 }
 
 function toLabels(
@@ -71,14 +83,16 @@ export function describeView(view: GraphView): string {
   const commitCount =
     Object.keys(view.commits).length - (view.preview?.arrivingCommitIds.size ?? 0);
   if (commitCount === 0) return "An empty timeline. There are no commits yet.";
+  const nameCommit = (commitId: string) =>
+    view.hidesHashes ? `"${view.commits[commitId].message}"` : commitId;
   const position = view.head
     ? view.head.branch
-      ? ` You are on ${view.head.branch}, at commit ${view.head.commitId}: ${view.commits[view.head.commitId].message}.`
+      ? ` You are on ${view.head.branch}, at commit ${nameCommit(view.head.commitId)}${view.hidesHashes ? "" : `: ${view.commits[view.head.commitId].message}`}.`
       : ` You are at commit ${view.head.commitId}, without a branch.`
     : "";
   const labels = view.labels
     .filter(({ change }) => change !== "arriving")
-    .map(({ name, commitId }) => `${name} points at ${commitId}`)
+    .map(({ name, commitId }) => `${name} points at ${nameCommit(commitId)}`)
     .join(", ");
   return `A timeline with ${commitCount} ${commitCount === 1 ? "commit" : "commits"}.${position} ${labels}.`;
 }

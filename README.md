@@ -5,6 +5,7 @@ A website that teaches Git and GitHub by drawing every command as a living timel
 ## What's inside
 
 - **Twelve chapters.** One short story from `git init` to merging a pull request. You type real commands, or let the site type them for you.
+- **Eight challenges.** Make your timeline match a goal, in as few commands as you can. Any route counts.
 - **A sandbox.** Free play from four starting points, including a merge conflict and a GitHub remote with a teammate who pushes.
 - **A preview before you press Enter.** While you type, the timeline shows faintly what the command would do. For `git reset` it compares `--soft`, `--mixed` and `--hard`.
 - **A simulated Git.** Everything runs in the browser. Nothing touches the files on your computer or the real GitHub.
@@ -33,10 +34,11 @@ npm run build
 | --- | --- |
 | `src/git` | The simulated Git: `runCommand(repository, input)` returns a new repository and the terminal output. No React, no side effects. |
 | `src/timeline` | Turns a repository into lanes (`layout.ts`), positions (`geometry.ts`) and canvas animation (`timeline-animator.ts`). |
-| `src/content` | The chapters and sandbox scenarios, written as data. |
-| `src/session` | Terminal and lesson state, and the command preview. |
+| `src/content` | The chapters, challenges and sandbox scenarios, written as data. |
+| `src/session` | Terminal, lesson and challenge state, and the command preview. |
+| `src/progress` | Finished chapters and best challenge results, kept in the browser. |
 | `src/components`, `src/app` | The interface and the pages. |
 
-To add a chapter, add an entry to `src/content/chapters.ts`.
+To add a chapter, add an entry to `src/content/chapters.ts`. To add a challenge, add one to `src/content/challenges.ts`: its goal is made by running its own answer.
 
 Built with Next.js, React, TypeScript and Tailwind CSS.

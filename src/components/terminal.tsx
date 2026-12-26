@@ -16,7 +16,7 @@ interface TerminalProps {
   /** Shown while nothing has been typed yet. */
   greeting: string;
   /** What the typed command would do. */
-  preview: CommandPreview | null;
+  preview?: CommandPreview | null;
   className?: string;
 }
 

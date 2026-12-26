@@ -118,14 +118,16 @@ export function Timeline({ view, name, onSelectCommit, className = "" }: Timelin
                 aria-hidden={isArriving || undefined}
                 disabled={!onSelectCommit || isArriving}
                 onClick={() => onSelectCommit?.(commit.id)}
-                aria-label={`${commit.isUnreachable ? "Unreachable commit" : "Commit"} ${commit.id}: ${commit.message}${onSelectCommit ? ". Insert its hash into the terminal" : ""}`}
+                aria-label={`${commit.isUnreachable ? "Unreachable commit" : "Commit"}${view.hidesHashes ? "" : ` ${commit.id}`}: ${commit.message}${onSelectCommit ? ". Insert its hash into the terminal" : ""}`}
                 className="commit group absolute left-0 top-0 opacity-0"
                 style={{ "--strand": color } as CSSProperties}
               >
                 <span className={`knot ${isHead ? "knot-head" : ""}`} />
                 <span className="commit-caption" style={captionStyle}>
                   <span className="commit-message">{commit.message}</span>
-                  <span className="block font-mono text-xs text-ink-muted">{commit.id}</span>
+                  {!view.hidesHashes && (
+                    <span className="block font-mono text-xs text-ink-muted">{commit.id}</span>
+                  )}
                 </span>
               </button>
             );
