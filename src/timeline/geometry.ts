@@ -1,4 +1,4 @@
-import type { GraphView } from "./graph-view";
+import type { GraphLabel, GraphView } from "./graph-view";
 import type { TimelineLayout } from "./layout";
 
 export interface Point {
@@ -8,7 +8,7 @@ export interface Point {
 
 export interface TimelineGeometry {
   commitPositions: Map<string, Point>;
-  /** Keyed by `getLabelKey`, plus `HEAD`. */
+  /** Keyed by `getLabelKey`, plus the two HEAD keys. */
   labelPositions: Map<string, Point>;
   columnWidth: number;
   contentWidth: number;
@@ -18,7 +18,9 @@ export interface TimelineGeometry {
 }
 
 export const HEAD_KEY = "HEAD";
-export const getLabelKey = (label: { kind: string; name: string }) => `${label.kind}:${label.name}`;
+export const ARRIVING_HEAD_KEY = "arriving:HEAD";
+export const getLabelKey = ({ kind, name, change }: GraphLabel) =>
+  `${change === "arriving" ? "arriving:" : ""}${kind}:${name}`;
 
 const PADDING_LEFT = 110;
 const PADDING_RIGHT = 190;
@@ -52,9 +54,10 @@ export function measureTimeline(
   const labelCountByLane = new Map<number, number>();
   const labelledColumnsByLane = new Map<number, number[]>();
   const columnsByLane = new Map<number, number[]>();
+  const headCommitIds = [view.head?.commitId, view.preview?.headCommitId];
   for (const commit of layout.commits) {
     const labelCount =
-      (layout.labelStacks.get(commit.id)?.length ?? 0) + (view.head?.commitId === commit.id ? 1 : 0);
+      (layout.labelStacks.get(commit.id)?.length ?? 0) + (headCommitIds.includes(commit.id) ? 1 : 0);
     labelCountByLane.set(
       commit.lane,
       Math.max(labelCountByLane.get(commit.lane) ?? 0, labelCount),
@@ -139,10 +142,10 @@ function placeLabels(
   for (const [commitId, labels] of layout.labelStacks) {
     labels.forEach((label, position) => placeInStack(getLabelKey(label), commitId, position));
   }
-  if (view.head) {
-    const { commitId } = view.head;
-    placeInStack(HEAD_KEY, commitId, layout.labelStacks.get(commitId)?.length ?? 0);
-  }
+  const placeHead = (key: string, commitId: string) =>
+    placeInStack(key, commitId, layout.labelStacks.get(commitId)?.length ?? 0);
+  if (view.head) placeHead(HEAD_KEY, view.head.commitId);
+  if (view.preview?.headCommitId) placeHead(ARRIVING_HEAD_KEY, view.preview.headCommitId);
   return labelPositions;
 }
 

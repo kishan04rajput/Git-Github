@@ -7,6 +7,7 @@ import type { Chapter } from "@/content/types";
 import { markChapterCompleted } from "@/progress/completed-chapters";
 import { startLesson, updateLesson, type LessonAction, type LessonSession } from "@/session/lesson-session";
 import { describeLocation } from "@/session/terminal-session";
+import { useCommandPreview } from "@/session/use-command-preview";
 import { focusOnDesktop, useTypist } from "@/session/use-typist";
 import { RichText } from "./rich-text";
 import { Stage } from "./stage";
@@ -32,6 +33,7 @@ export function LessonPlayer({ slug }: { slug: string }) {
   const { input, isTyping, changeInput, insertWord, typeCommands, stopTyping } = useTypist(submit);
   const { repository } = session.terminal;
   const step = chapter.steps[session.stepIndex];
+  const preview = useCommandPreview(repository, isTyping ? "" : input);
 
   // Buttons disappear when a step changes state, so focus goes back to the prompt.
   useEffect(
@@ -58,6 +60,7 @@ export function LessonPlayer({ slug }: { slug: string }) {
       <Stage
         key={attempt}
         repository={repository}
+        previewedRepository={preview?.repository}
         onSelectCommit={(commitId) => {
           insertWord(commitId);
           focusOnDesktop(inputRef.current);
@@ -136,6 +139,7 @@ export function LessonPlayer({ slug }: { slug: string }) {
             submit(submittedInput);
             changeInput("");
           }}
+          preview={preview}
           greeting="Type your command here and press Enter."
           className="min-h-72 lg:min-h-0"
         />

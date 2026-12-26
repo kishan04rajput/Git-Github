@@ -131,6 +131,30 @@
     outline-offset: -3px;
   }
 
+  /* What the command in the prompt would add or take away. */
+  [data-change="arriving"] > .knot {
+    background: var(--color-field);
+    box-shadow: none;
+    outline: 1.5px dashed var(--strand);
+    outline-offset: -3px;
+  }
+
+  [data-change="arriving"] > .commit-caption,
+  [data-change="leaving"] > * {
+    opacity: 0.55;
+  }
+
+  [data-change="arriving"] > .label {
+    border-style: dashed;
+    background: var(--color-field);
+    color: var(--strand);
+    opacity: 0.85;
+  }
+
+  [data-change="arriving"] > .label-head {
+    color: var(--color-ink);
+  }
+
   .commit:focus-visible {
     outline: none;
   }

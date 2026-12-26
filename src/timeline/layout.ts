@@ -12,6 +12,8 @@ export interface PlacedCommit {
   /** Name of the branch whose colour this commit wears. */
   strand: string;
   isUnreachable: boolean;
+  /** Only set while a command is being previewed. */
+  change: "arriving" | "leaving" | null;
 }
 
 export interface TimelineLayout {
@@ -64,6 +66,14 @@ export function layOutTimeline(view: GraphView): TimelineLayout {
   const laneByCommit = new Map<string, number>();
   const strandByCommit = new Map<string, string>();
   const chainsByLane = new Map<number, Chain[]>();
+  /** Previewed commits stay on the line they grow from when they are its new tip. */
+  const findLaneToContinue = ({ strand, commitIds }: Chain): number | undefined => {
+    const parentId: string | undefined = commits[commitIds[0]].parents[0];
+    if (!parentId || strandByCommit.get(parentId) !== strand) return undefined;
+    const lane = laneByCommit.get(parentId)!;
+    const isTip = chainsByLane.get(lane)!.some((chain) => chain.commitIds.at(-1) === parentId);
+    return isTip ? lane : undefined;
+  };
   const place = (chain: Chain, candidateLanes: Iterable<number>) => {
     for (const lane of candidateLanes) {
       const occupants = chainsByLane.get(lane) ?? [];
@@ -81,10 +91,16 @@ export function layOutTimeline(view: GraphView): TimelineLayout {
     }
   };
 
-  for (const { name, commitId, kind } of orderLabels(view.labels)) {
+  for (const { name, commitId, kind, change } of orderLabels(view.labels)) {
     const strand = kind === "remote-branch" ? name.replace(/^origin\//, "") : name;
     const chain = collectChain(commitId, kind === "tag" ? commits[commitId].bornOn : strand);
     if (!chain) continue;
+    const parentLane = change === "arriving" ? findLaneToContinue(chain) : undefined;
+    if (parentLane !== undefined) {
+      chain.startColumn += 0.5;
+      place(chain, [parentLane]);
+      continue;
+    }
     // Fetched commits that main hasn't reached yet simply continue the main line.
     if (kind === "remote-branch" && strand === MAIN_BRANCH) chain.startColumn += 0.5;
     place(chain, strand === MAIN_BRANCH ? lanesFrom(0) : lanesFrom(1));
@@ -113,6 +129,11 @@ export function layOutTimeline(view: GraphView): TimelineLayout {
       lane: laneByCommit.get(commitId)!,
       strand: strandByCommit.get(commitId)!,
       isUnreachable: !reachableIds.has(commitId),
+      change: view.preview?.arrivingCommitIds.has(commitId)
+        ? "arriving"
+        : view.preview?.leavingCommitIds.has(commitId)
+          ? "leaving"
+          : null,
     })),
     lanes: lanes.length > 0 ? lanes : [0],
     voidLanes: usedLanes.filter((lane) => lane >= VOID_OFFSET),
@@ -131,14 +152,22 @@ function assignColumns(commits: CommitStore, orderedIds: string[]): Map<string, 
   return columns;
 }
 
-function collectReachableIds({ commits, labels, head }: GraphView): Set<string> {
-  const startIds = [...labels.map((label) => label.commitId), ...(head ? [head.commitId] : [])];
+export function collectReachableIds({ commits, labels, head, preview }: GraphView): Set<string> {
+  const startIds = [
+    ...labels.map((label) => label.commitId),
+    ...(head ? [head.commitId] : []),
+    ...(preview?.headCommitId ? [preview.headCommitId] : []),
+  ];
   return new Set(startIds.flatMap((commitId) => [...getAncestors(commits, commitId)]));
 }
 
-/** main claims its commits first, then GitHub's main, then the rest in creation order. */
+/**
+ * main claims its commits first, then GitHub's main, then the rest in creation order.
+ * Previewed labels come last, so they can't pull existing commits into another lane.
+ */
 function orderLabels(labels: GraphLabel[]): GraphLabel[] {
-  const rank = ({ name, kind }: GraphLabel) => {
+  const rank = ({ name, kind, change }: GraphLabel) => {
+    if (change === "arriving") return 5;
     if (kind === "branch") return name === MAIN_BRANCH ? 0 : 2;
     if (kind === "remote-branch") return name === `origin/${MAIN_BRANCH}` ? 1 : 3;
     return 4;

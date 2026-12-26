@@ -5,6 +5,16 @@ export interface GraphLabel {
   name: string;
   commitId: string;
   kind: "branch" | "remote-branch" | "tag";
+  /** Set while a command is being previewed: where a label would land, or that it would go. */
+  change?: "arriving" | "leaving";
+}
+
+/** What the command in the prompt would change, drawn on top of the current history. */
+export interface GraphPreview {
+  arrivingCommitIds: ReadonlySet<string>;
+  /** Commits that no label would lead to any more. */
+  leavingCommitIds: ReadonlySet<string>;
+  headCommitId: string | null;
 }
 
 /** Everything the timeline needs to draw one copy of the history. */
@@ -13,6 +23,7 @@ export interface GraphView {
   labels: GraphLabel[];
   /** Null for GitHub's copy: nobody is standing in it. */
   head: { commitId: string; branch: string | null } | null;
+  preview?: GraphPreview;
 }
 
 export function createLocalView(repository: Repository): GraphView {
@@ -57,7 +68,8 @@ function toLabels(
 
 /** One sentence for people who can't see the drawing. */
 export function describeView(view: GraphView): string {
-  const commitCount = Object.keys(view.commits).length;
+  const commitCount =
+    Object.keys(view.commits).length - (view.preview?.arrivingCommitIds.size ?? 0);
   if (commitCount === 0) return "An empty timeline. There are no commits yet.";
   const position = view.head
     ? view.head.branch
@@ -65,6 +77,7 @@ export function describeView(view: GraphView): string {
       : ` You are at commit ${view.head.commitId}, without a branch.`
     : "";
   const labels = view.labels
+    .filter(({ change }) => change !== "arriving")
     .map(({ name, commitId }) => `${name} points at ${commitId}`)
     .join(", ");
   return `A timeline with ${commitCount} ${commitCount === 1 ? "commit" : "commits"}.${position} ${labels}.`;

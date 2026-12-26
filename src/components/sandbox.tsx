@@ -14,6 +14,7 @@ import {
   submitCommand,
   type TerminalSession,
 } from "@/session/terminal-session";
+import { useCommandPreview } from "@/session/use-command-preview";
 import { focusOnDesktop, useTypist } from "@/session/use-typist";
 import { Stage } from "./stage";
 import { Terminal } from "./terminal";
@@ -59,6 +60,7 @@ export function Sandbox() {
   const submit = useCallback((input: string) => dispatch({ type: "submit", input }), []);
   const { input, changeInput, insertWord } = useTypist(submit);
   const { repository } = session;
+  const preview = useCommandPreview(repository, input);
 
   const fillPrompt = (command: string) => {
     changeInput(command);
@@ -71,6 +73,7 @@ export function Sandbox() {
       <Stage
         key={attempt}
         repository={repository}
+        previewedRepository={preview?.repository}
         onSelectCommit={(commitId) => {
           insertWord(commitId);
           focusOnDesktop(inputRef.current);
@@ -88,6 +91,7 @@ export function Sandbox() {
             if (submittedInput.trim() !== "") submit(submittedInput);
             changeInput("");
           }}
+          preview={preview}
           greeting="No tasks here. Type help to see every command, or pick one from the list."
           className="min-h-64 lg:min-h-0"
         />

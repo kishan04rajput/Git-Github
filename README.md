@@ -6,6 +6,7 @@ A website that teaches Git and GitHub by drawing every command as a living timel
 
 - **Twelve chapters.** One short story from `git init` to merging a pull request. You type real commands, or let the site type them for you.
 - **A sandbox.** Free play from four starting points, including a merge conflict and a GitHub remote with a teammate who pushes.
+- **A preview before you press Enter.** While you type, the timeline shows faintly what the command would do. For `git reset` it compares `--soft`, `--mixed` and `--hard`.
 - **A simulated Git.** Everything runs in the browser. Nothing touches the files on your computer or the real GitHub.
 
 ## Run it
@@ -33,7 +34,7 @@ npm run build
 | `src/git` | The simulated Git: `runCommand(repository, input)` returns a new repository and the terminal output. No React, no side effects. |
 | `src/timeline` | Turns a repository into lanes (`layout.ts`), positions (`geometry.ts`) and canvas animation (`timeline-animator.ts`). |
 | `src/content` | The chapters and sandbox scenarios, written as data. |
-| `src/session` | Terminal and lesson state. |
+| `src/session` | Terminal and lesson state, and the command preview. |
 | `src/components`, `src/app` | The interface and the pages. |
 
 To add a chapter, add an entry to `src/content/chapters.ts`.

@@ -6,6 +6,8 @@ export interface TimelineScene {
   layout: TimelineLayout;
   geometry: TimelineGeometry;
   headCommitId: string | null;
+  /** The commit that should stay on screen: where HEAD is, or where a preview would put it. */
+  focusedCommitId: string | null;
 }
 
 interface MovingPoint extends Point {
@@ -33,6 +35,7 @@ const FILAMENT_SPREAD = 6.5;
 const BEND_WIDTH = 120;
 const TIP_FUTURE_LENGTH = 90;
 const MAX_FRAY = 62;
+const PREVIEW_OPACITY = 0.4;
 
 /**
  * Draws the strands on a canvas and moves the HTML knots and labels along with them.
@@ -109,8 +112,8 @@ export class TimelineAnimator {
     this.points.set(key, { x: start.x, y: start.y, target, delay, presence: 0 });
   }
 
-  private keepHeadInView({ geometry, headCommitId }: TimelineScene, isFirstScene: boolean): void {
-    const headPosition = headCommitId && geometry.commitPositions.get(headCommitId);
+  private keepHeadInView({ geometry, focusedCommitId }: TimelineScene, isFirstScene: boolean): void {
+    const headPosition = focusedCommitId && geometry.commitPositions.get(focusedCommitId);
     if (!headPosition) return;
     const { scrollLeft, scrollTop, clientWidth, clientHeight } = this.stage;
     const isInView =
@@ -191,7 +194,8 @@ export class TimelineAnimator {
     const commitsById = new Map(layout.commits.map((commit) => [commit.id, commit]));
     const continuedIds = new Set<string>();
     for (const commit of layout.commits) {
-      if (!commit.isUnreachable) commit.parents.forEach((parentId) => continuedIds.add(parentId));
+      if (commit.isUnreachable || commit.change === "arriving") continue;
+      commit.parents.forEach((parentId) => continuedIds.add(parentId));
     }
 
     layout.commits.forEach((commit, position) => {
@@ -202,7 +206,8 @@ export class TimelineAnimator {
           ? VOID_COLOR
           : getStrandColor(layout.strandNames, commit.strand),
         filamentCount: commit.isUnreachable ? 2 : commit.lane === 0 ? 8 : 6,
-        opacity: point.presence * (commit.isUnreachable ? 0.5 : 1),
+        opacity:
+          point.presence * (commit.isUnreachable ? 0.5 : commit.change ? PREVIEW_OPACITY : 1),
         isDashed: commit.isUnreachable,
         seed: position * 1.7,
       };
@@ -223,7 +228,7 @@ export class TimelineAnimator {
               : strand.color,
         });
       });
-      if (!commit.isUnreachable && !continuedIds.has(commit.id)) {
+      if (!commit.isUnreachable && !continuedIds.has(commit.id) && commit.change !== "arriving") {
         const length =
           commit.id === headCommitId ? geometry.contentWidth - point.x : TIP_FUTURE_LENGTH;
         this.drawOpenEnd(point, length, strand);
