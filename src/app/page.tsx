@@ -10,6 +10,16 @@ export default function HomePage() {
       <main>
         <Hero />
         <ChapterMap />
+        <section className="bg-field-deep px-5 py-16 md:px-10 md:py-20">
+          <h2 className="display text-[clamp(1.9rem,4.2vw,3.5rem)]">Make the timelines match</h2>
+          <p className="mt-4 max-w-[58ch] text-lg leading-relaxed">
+            Each challenge shows you a goal and a timeline that isn&apos;t there yet. Bring back a
+            lost branch, cut a commit out of the middle, and do it in as few commands as you can.
+          </p>
+          <Link href="/challenges" className="button button-primary mt-7">
+            See the challenges
+          </Link>
+        </section>
         <section className="bg-field-raised px-5 py-16 md:px-10 md:py-20">
           <h2 className="display text-[clamp(1.9rem,4.2vw,3.5rem)]">Or just break things</h2>
           <p className="mt-4 max-w-[58ch] text-lg leading-relaxed">

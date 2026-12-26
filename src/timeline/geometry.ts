@@ -30,6 +30,7 @@ const LABEL_HEIGHT = 25;
 const FIRST_LABEL_OFFSET = 30;
 const SPACE_ABOVE_KNOT = 18;
 const SPACE_BELOW_KNOT = 50;
+const HASH_LINE_HEIGHT = 16;
 const VOID_PADDING = 10;
 const MAX_LANE_GAP = 36;
 
@@ -51,6 +52,7 @@ export function measureTimeline(
   const freeWidth = stage.width - minimumPaddingLeft - paddingRight - gapCount * columnWidth;
   const paddingLeft = minimumPaddingLeft + Math.max(freeWidth, 0) * 0.36;
 
+  const spaceBelowKnot = SPACE_BELOW_KNOT - (view.hidesHashes ? HASH_LINE_HEIGHT : 0);
   const labelCountByLane = new Map<number, number>();
   const labelledColumnsByLane = new Map<number, number[]>();
   const columnsByLane = new Map<number, number[]>();
@@ -84,7 +86,7 @@ export function measureTimeline(
   };
 
   const lanesHeight = layout.lanes.reduce(
-    (height, lane, row) => height + spaceAbove(lane, row) + SPACE_BELOW_KNOT,
+    (height, lane, row) => height + spaceAbove(lane, row) + spaceBelowKnot,
     0,
   );
   const voidHeight =
@@ -99,7 +101,7 @@ export function measureTimeline(
   let currentY = (freeHeight - laneGap * (layout.lanes.length - 1)) / 2;
   layout.lanes.forEach((lane, row) => {
     laneY.set(lane, currentY + spaceAbove(lane, row));
-    currentY += spaceAbove(lane, row) + SPACE_BELOW_KNOT + laneGap;
+    currentY += spaceAbove(lane, row) + spaceBelowKnot + laneGap;
   });
   const voidTop = voidHeight > 0 ? contentHeight - voidHeight : null;
   layout.voidLanes.forEach((lane, row) => {

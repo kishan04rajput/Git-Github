@@ -9,18 +9,11 @@ import {
   hasConflictMarkers,
   isAncestor,
 } from "@/git/repository";
-import { runCommand } from "@/git/run-command";
 import type { Commit, Repository } from "@/git/types";
+import { findCommitId, prepareRepository } from "./prepare-repository";
 import type { Chapter } from "./types";
 
 const REMOTE_URL = "https://github.com/you/gitTimeline.git";
-
-function prepareRepository(commands: string[]): Repository {
-  return commands.reduce(
-    (repository, command) => runCommand(repository, command).repository,
-    createRepository({ isInitialized: true, stagesChangesAutomatically: true }),
-  );
-}
 
 function getHeadCommit(repository: Repository): Commit | null {
   const headCommitId = getHeadCommitId(repository);
@@ -34,10 +27,6 @@ function isOnBranch(repository: Repository, name: string): boolean {
 function countCommitsOn(repository: Repository, branch: string): number {
   const commitId = repository.branches[branch];
   return commitId ? getAncestors(repository.commits, commitId).size : 0;
-}
-
-function findCommitId(repository: Repository, message: string): string {
-  return Object.values(repository.commits).find((commit) => commit.message === message)!.id;
 }
 
 export const CHAPTERS: Chapter[] = [

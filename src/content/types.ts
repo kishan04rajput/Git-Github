@@ -30,3 +30,15 @@ export interface Chapter {
   steps: Step[];
   lessons: { command: string; meaning: string }[];
 }
+
+export interface Challenge {
+  slug: string;
+  title: string;
+  summary: string;
+  /** Says where to end up, never how. May contain `inline code` in backticks. */
+  brief: string;
+  hint: string;
+  createRepository: () => Repository;
+  /** The shortest answer we know. Running it also produces the goal. */
+  getSolution: (repository: Repository) => string[];
+}
