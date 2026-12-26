@@ -6,7 +6,6 @@ A website that teaches Git and GitHub by drawing every command as a living timel
 
 - **Twelve chapters.** One short story from `git init` to merging a pull request. You type real commands, or let the site type them for you.
 - **A sandbox.** Free play from four starting points, including a merge conflict and a GitHub remote with a teammate who pushes.
-- **A command list.** Every Git command with a short description, on the Document page.
 - **A simulated Git.** Everything runs in the browser. Nothing touches the files on your computer or the real GitHub.
 
 ## Run it

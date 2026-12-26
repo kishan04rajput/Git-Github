@@ -52,11 +52,6 @@ const GIT_COMMANDS = new Map<string, Command>([
   ["pull", pull],
 ]);
 
-/** Whether `git <name>` works in this site's terminal. */
-export function isSimulatedCommand(name: string): boolean {
-  return GIT_COMMANDS.has(name);
-}
-
 const HELP_TEXT = [
   `git ${[...GIT_COMMANDS.keys()].join(", ")}`,
   "gh pr create, gh pr list, gh pr merge",
