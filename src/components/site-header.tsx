@@ -13,6 +13,9 @@ export function SiteHeader() {
         <Link href="/sandbox" className="py-2 underline-offset-4 hover:underline">
           Sandbox
         </Link>
+        <Link href="/document" className="py-2 underline-offset-4 hover:underline">
+          Document
+        </Link>
       </nav>
     </header>
   );
