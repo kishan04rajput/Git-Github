@@ -17,6 +17,8 @@ interface TerminalProps {
   greeting: string;
   /** What the typed command would do. */
   preview?: CommandPreview | null;
+  /** Something to know before typing. */
+  notice?: string;
   className?: string;
 }
 
@@ -36,6 +38,7 @@ export function Terminal({
   onSubmit,
   greeting,
   preview,
+  notice,
   className = "",
 }: TerminalProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -85,6 +88,11 @@ export function Terminal({
           </div>
         ))}
       </div>
+      {notice && (
+        <p id="terminal-notice" className="mb-2 max-w-[70ch] font-sans text-gold">
+          {notice}
+        </p>
+      )}
       <form
         className="flex items-baseline gap-[1ch]"
         onSubmit={(event) => {
@@ -109,7 +117,10 @@ export function Terminal({
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="go"
-          aria-describedby={preview ? "command-preview" : undefined}
+          aria-describedby={
+            [notice && "terminal-notice", preview && "command-preview"].filter(Boolean).join(" ") ||
+            undefined
+          }
           className="min-w-0 flex-1 bg-transparent py-1 text-base caret-gold outline-none"
         />
       </form>
