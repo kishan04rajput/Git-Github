@@ -23,6 +23,14 @@ export interface ReflogEntry {
   description: string;
 }
 
+/** Tracked changes that were put aside with `git stash`. */
+export interface Stash {
+  description: string;
+  /** The commit the changes were made on. */
+  baseCommitId: string;
+  tree: FileTree;
+}
+
 /** A merge, rebase, cherry-pick or revert that stopped because of a conflict. */
 export interface PendingOperation {
   kind: "merge" | "rebase" | "cherry-pick" | "revert";
@@ -60,6 +68,8 @@ export interface Repository {
   index: FileTree;
   /** Newest entry first, so `HEAD@{n}` is `reflog[n]`. */
   reflog: ReflogEntry[];
+  /** Newest entry first, so `stash@{n}` is `stashes[n]`. */
+  stashes: readonly Stash[];
   pendingOperation: PendingOperation | null;
   remote: RemoteRepository | null;
   /** Last known position of each remote branch, keyed like `origin/main`. */

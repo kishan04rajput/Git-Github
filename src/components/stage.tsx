@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import type { Repository } from "@/git/types";
 import { createLocalView, createRemoteView } from "@/timeline/graph-view";
 import { Timeline } from "@/timeline/timeline";
+import { ChangesTray } from "./changes-tray";
 
 interface StageProps {
   repository: Repository;
@@ -44,7 +45,7 @@ export function Stage({ repository, onSelectCommit, className = "" }: StageProps
           />
         </section>
       )}
-      <section className="relative min-h-0 flex-[5]">
+      <section className="relative flex min-h-0 flex-[5] flex-col">
         {remoteView && (
           <h2 className="pointer-events-none absolute left-5 top-3 z-10 font-semibold md:left-10">
             Your machine
@@ -54,7 +55,11 @@ export function Stage({ repository, onSelectCommit, className = "" }: StageProps
           view={localView}
           name="Your timeline"
           onSelectCommit={onSelectCommit}
-          className="h-full"
+          className="min-h-0 flex-1"
+        />
+        <ChangesTray
+          repository={repository}
+          className={`border-t border-line px-5 py-2 md:px-10 lg:pointer-events-none lg:absolute lg:left-8 lg:z-10 lg:max-w-md lg:rounded-md lg:border-0 lg:bg-field/90 lg:px-2 lg:py-1 ${remoteView ? "lg:top-9" : "lg:top-3"}`}
         />
       </section>
     </div>

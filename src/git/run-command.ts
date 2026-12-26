@@ -4,6 +4,8 @@ import {
   initialize,
   listFiles,
   printFile,
+  restoreFiles,
+  showDiff,
   showStatus,
   stageFiles,
   writeFile,
@@ -22,13 +24,17 @@ import {
   switchBranch,
 } from "./history-commands";
 import { fetch, manageRemotes, pull, push, runGitHub } from "./remote-commands";
+import { manageStashes } from "./stash-commands";
 import { CommandError, type CommandResult, type Repository } from "./types";
 
 const GIT_COMMANDS = new Map<string, Command>([
   ["init", initialize],
   ["status", showStatus],
+  ["diff", showDiff],
   ["add", stageFiles],
+  ["restore", restoreFiles],
   ["commit", commitChanges],
+  ["stash", manageStashes],
   ["log", showLog],
   ["reflog", showReflog],
   ["branch", manageBranches],
@@ -49,7 +55,7 @@ const GIT_COMMANDS = new Map<string, Command>([
 const HELP_TEXT = [
   `git ${[...GIT_COMMANDS.keys()].join(", ")}`,
   "gh pr create, gh pr list, gh pr merge",
-  'echo "text" > file, cat file, ls, clear',
+  'echo "text" > file, echo "text" >> file, cat file, ls, clear',
 ].join("\n");
 
 /** Runs one line of terminal input. The given repository is never modified. */
@@ -136,19 +142,26 @@ function writeFromShell(
     );
   }
 
-  const redirectPosition = words.indexOf(">");
+  const isRedirect = (word: string) => word === ">" || word === ">>";
+  const redirectPosition = words.findIndex(isRedirect);
   if (redirectPosition === -1) return succeed(repository, words.join(" "));
+  const redirect = words[redirectPosition];
   const path = words[redirectPosition + 1];
-  if (!path) throw new CommandError("parse error: name a file after >");
-  return succeed(writeFile(repository, path, words.slice(0, redirectPosition).join(" ")));
+  if (!path || isRedirect(path)) {
+    throw new CommandError(`parse error: name a file after ${redirect}`);
+  }
+  const text = words.slice(0, redirectPosition).join(" ");
+  const existingText = redirect === ">>" ? repository.workingTree[path] : undefined;
+  return succeed(writeFile(repository, path, existingText ? `${existingText}\n${text}` : text));
 }
 
-/** Splits on spaces, keeps quoted text together, and isolates an unquoted `>`. */
+/** Splits on spaces, keeps quoted text together, and isolates an unquoted `>` or `>>`. */
 export function splitWords(input: string): string[] {
   const words: string[] = [];
   let word = "";
   let hasWord = false;
   let openQuote: string | null = null;
+  let previousCharacter = "";
 
   const finishWord = () => {
     if (hasWord) words.push(word);
@@ -168,11 +181,13 @@ export function splitWords(input: string): string[] {
       finishWord();
     } else if (character === ">") {
       finishWord();
-      words.push(">");
+      if (previousCharacter === ">" && words.at(-1) === ">") words.pop();
+      words.push(previousCharacter === ">" ? ">>" : ">");
     } else {
       word += character;
       hasWord = true;
     }
+    previousCharacter = character;
   }
   if (openQuote) throw new CommandError(`Missing closing quote: ${openQuote}`);
   finishWord();

@@ -29,7 +29,7 @@ export function ChapterMap() {
 
   return (
     <section id="chapters" className="scroll-mt-6 px-5 py-20 md:px-10 md:py-28">
-      <h2 className="display text-[clamp(1.9rem,4.2vw,3.5rem)]">Nine chapters, one evening</h2>
+      <h2 className="display text-[clamp(1.9rem,4.2vw,3.5rem)]">Twelve chapters, one evening</h2>
       <p className="mt-4 max-w-[58ch] text-lg leading-relaxed text-ink-muted">
         Someone knocks at the door, and what happens next is up to you. Each chapter takes a few
         minutes and starts from its own timeline, so you can jump in anywhere.

@@ -85,7 +85,7 @@ export function requireCleanTrackedFiles(repository: Repository, action: string)
   if (hasStagedChanges || hasUnstagedEdits) {
     throw new CommandError(
       `error: cannot ${action}: you have uncommitted changes`,
-      "Commit them first, or throw them away with git reset --hard.",
+      "Commit them first, put them aside with git stash, or throw them away with git reset --hard.",
     );
   }
 }

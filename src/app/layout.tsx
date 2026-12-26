@@ -18,7 +18,7 @@ const atkinsonMono = Atkinson_Hyperlegible_Mono({
 export const metadata: Metadata = {
   title: { default: "gitTimeline: learn Git by splitting time", template: "%s | gitTimeline" },
   description:
-    "Type real Git commands and watch them bend a living timeline. Nine short chapters, from your first commit to your first pull request.",
+    "Type real Git commands and watch them bend a living timeline. Twelve short chapters, from your first commit to your first pull request.",
 };
 
 export const viewport: Viewport = { themeColor: "#0a3a32" };

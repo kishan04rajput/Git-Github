@@ -67,6 +67,16 @@ export const COMMAND_REFERENCE: { heading: string; commands: [command: string, m
       ],
     },
     {
+      heading: "Edit",
+      commands: [
+        ['echo "Hello" > story.txt', "Write a file"],
+        ["git diff", "See edits that aren't staged"],
+        ["git restore .", "Throw away edits that aren't staged"],
+        ["git stash", "Put unfinished work aside"],
+        ["git stash pop", "Take it back"],
+      ],
+    },
+    {
       heading: "Branch",
       commands: [
         ["git switch -c idea", "Create a branch and move to it"],
@@ -74,6 +84,7 @@ export const COMMAND_REFERENCE: { heading: string; commands: [command: string, m
         ["git merge idea", "Bring a branch into this one"],
         ["git merge --no-ff idea", "Merge, always with a merge commit"],
         ["git branch -d idea", "Delete a merged branch"],
+        ["git switch --detach HEAD~1", "Visit an older commit"],
       ],
     },
     {

@@ -244,7 +244,9 @@ function switchTo(repository: Repository, target: Head, isNewBranch = false): Co
   if (blockedPath) {
     throw new CommandError(
       `error: your changes to '${blockedPath}' would be overwritten by switching`,
-      "Commit them first, then switch.",
+      blockedPath in repository.index
+        ? "Commit them first, or put them aside with git stash."
+        : "Commit them first, then switch.",
     );
   }
 

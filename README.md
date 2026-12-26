@@ -4,7 +4,7 @@ A website that teaches Git and GitHub by drawing every command as a living timel
 
 ## What's inside
 
-- **Nine chapters.** One short story from `git init` to merging a pull request. You type real commands, or let the site type them for you.
+- **Twelve chapters.** One short story from `git init` to merging a pull request. You type real commands, or let the site type them for you.
 - **A sandbox.** Free play from four starting points, including a merge conflict and a GitHub remote with a teammate who pushes.
 - **A simulated Git.** Everything runs in the browser. Nothing touches the files on your computer or the real GitHub.
 
@@ -23,11 +23,8 @@ Then open <http://localhost:3000>.
 
 ```bash
 npm run lint
-npm test
-npm run build && npm run test:e2e
+npm run build
 ```
-
-The end-to-end tests use the Google Chrome installed on your computer.
 
 ## How it works
 
@@ -39,6 +36,6 @@ The end-to-end tests use the Google Chrome installed on your computer.
 | `src/session` | Terminal and lesson state. |
 | `src/components`, `src/app` | The interface and the pages. |
 
-To add a chapter, add an entry to `src/content/chapters.ts`. The tests play every chapter with its own solutions, so a step that cannot be solved fails `npm test`.
+To add a chapter, add an entry to `src/content/chapters.ts`.
 
-Built with Next.js, React, TypeScript, Tailwind CSS, Vitest and Playwright.
+Built with Next.js, React, TypeScript and Tailwind CSS.
