@@ -1,0 +1,62 @@
+"use client";
+
+import { useMemo } from "react";
+import type { Repository } from "@/git/types";
+import { createLocalView, createRemoteView } from "@/timeline/graph-view";
+import { Timeline } from "@/timeline/timeline";
+
+interface StageProps {
+  repository: Repository;
+  onSelectCommit: (commitId: string) => void;
+  className?: string;
+}
+
+/** Your timeline, joined by GitHub's copy as soon as a remote is connected. */
+export function Stage({ repository, onSelectCommit, className = "" }: StageProps) {
+  const localView = useMemo(() => createLocalView(repository), [repository]);
+  const remoteView = useMemo(() => createRemoteView(repository), [repository]);
+
+  return (
+    <div className={`flex flex-col ${className}`}>
+      {remoteView && (
+        <section className="relative min-h-0 flex-[4] border-b border-line bg-field-raised">
+          <div className="pointer-events-none absolute inset-x-5 top-3 z-10 flex flex-wrap items-start justify-between gap-2 md:inset-x-10">
+            <h2 className="font-semibold">GitHub</h2>
+            <ul className="flex flex-col items-end gap-1 text-sm">
+              {repository.remote?.pullRequests.map(({ number, title, state }) => (
+                <li
+                  key={number}
+                  className={`rounded px-2.5 py-1 ${state === "open" ? "bg-relief text-field-deep" : "bg-field-deep text-ink"}`}
+                >
+                  <span className="font-semibold">
+                    {state === "open" ? "Open" : "Merged"} #{number}
+                  </span>{" "}
+                  {title}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <Timeline
+            view={remoteView}
+            name="Timeline on GitHub"
+            onSelectCommit={onSelectCommit}
+            className="h-full"
+          />
+        </section>
+      )}
+      <section className="relative min-h-0 flex-[5]">
+        {remoteView && (
+          <h2 className="pointer-events-none absolute left-5 top-3 z-10 font-semibold md:left-10">
+            Your machine
+          </h2>
+        )}
+        <Timeline
+          view={localView}
+          name="Your timeline"
+          onSelectCommit={onSelectCommit}
+          className="h-full"
+        />
+      </section>
+    </div>
+  );
+}

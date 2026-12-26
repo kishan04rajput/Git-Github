@@ -1,0 +1,241 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-field: #0a3a32;
+  --color-field-deep: #04201b;
+  --color-field-raised: #135046;
+  --color-line: #2c7264;
+  --color-ink: #eef5e9;
+  --color-ink-muted: #a9cabd;
+  --color-gold: #f7bd48;
+  --color-alarm: #ffa28e;
+  --color-relief: #b7ec98;
+  --font-sans: var(--font-atkinson), system-ui, sans-serif;
+  --font-mono: var(--font-atkinson-mono), ui-monospace, monospace;
+  --font-display: var(--font-anybody), system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    background: var(--color-field);
+    color: var(--color-ink);
+    color-scheme: dark;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 3px;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background: var(--color-gold);
+    color: var(--color-field-deep);
+  }
+}
+
+@layer components {
+  .display {
+    font-family: var(--font-display);
+    font-weight: 750;
+    font-stretch: 122%;
+    letter-spacing: -0.025em;
+    line-height: 0.98;
+    text-wrap: balance;
+  }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding-inline: 1.1rem;
+    border-radius: 0.4rem;
+    border: 1px solid var(--color-line);
+    font-weight: 600;
+  }
+
+  .button:hover:not(:disabled) {
+    border-color: var(--color-ink-muted);
+  }
+
+  .button:disabled {
+    opacity: 0.55;
+  }
+
+  .button-primary {
+    border-color: transparent;
+    background: var(--color-gold);
+    color: var(--color-field-deep);
+  }
+
+  .button-primary:hover:not(:disabled) {
+    border-color: transparent;
+    background: #ffd27a;
+  }
+
+  .command-chip {
+    padding: 0.45rem 0.7rem;
+    border-radius: 0.4rem;
+    border: 1px solid var(--color-line);
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    text-align: left;
+  }
+
+  .command-chip:hover:not(:disabled) {
+    border-color: var(--color-gold);
+  }
+
+  .inline-code {
+    padding: 0.08em 0.32em;
+    border-radius: 0.25rem;
+    background: var(--color-field-raised);
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+  }
+
+  /* Timeline knots and labels. TimelineAnimator positions their parents. */
+  .timeline-stage {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+
+  .knot {
+    position: absolute;
+    left: -9px;
+    top: -9px;
+    width: 18px;
+    height: 18px;
+    border: 3px solid var(--color-field);
+    border-radius: 50%;
+    background: var(--strand);
+    box-shadow: 0 0 0 1.5px var(--strand);
+  }
+
+  .knot-head {
+    background: var(--color-ink);
+    box-shadow:
+      0 0 0 3px var(--strand),
+      0 0 26px 6px color-mix(in srgb, var(--strand) 55%, transparent);
+  }
+
+  .commit[data-unreachable] .knot {
+    border-color: var(--color-field-deep);
+    background: transparent;
+    box-shadow: none;
+    outline: 1.5px dashed var(--strand);
+    outline-offset: -3px;
+  }
+
+  .commit:focus-visible {
+    outline: none;
+  }
+
+  .commit:focus-visible .knot {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 5px;
+  }
+
+  /* Generous, invisible touch target around the small knot. */
+  .commit::before {
+    content: "";
+    position: absolute;
+    inset: -22px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .commit-caption {
+    position: absolute;
+    top: 14px;
+    left: 0;
+    padding: 2px 4px;
+    border-radius: 0.25rem;
+    transform: translateX(-50%);
+    font-size: 0.875rem;
+    line-height: 1.25;
+    text-align: center;
+    /* Keeps the text readable where a strand passes behind it. */
+    text-shadow:
+      0 0 3px var(--color-field),
+      0 0 3px var(--color-field),
+      0 0 6px var(--color-field),
+      0 0 9px var(--color-field);
+  }
+
+  .commit-message {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .commit[data-unreachable] .commit-message {
+    color: var(--color-ink-muted);
+  }
+
+  .commit:hover,
+  .commit:focus-visible {
+    z-index: 10;
+  }
+
+  .commit:hover .commit-caption,
+  .commit:focus-visible .commit-caption {
+    background: var(--color-field-deep);
+  }
+
+  .commit:hover .commit-message,
+  .commit:focus-visible .commit-message {
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .label {
+    position: absolute;
+    left: 0;
+    top: 0;
+    max-width: 11rem;
+    overflow: hidden;
+    padding: 1px 8px 2px;
+    border: 1px solid var(--strand);
+    border-radius: 0.3rem;
+    background: var(--color-field);
+    color: var(--strand);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transform: translate(-50%, -50%);
+  }
+
+  .label-current {
+    background: var(--strand);
+    color: var(--color-field-deep);
+    font-weight: 600;
+  }
+
+  .label-remote {
+    border-style: dashed;
+  }
+
+  .label-head {
+    border-color: var(--color-ink);
+    background: var(--color-ink);
+    color: var(--color-field-deep);
+    font-weight: 700;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
