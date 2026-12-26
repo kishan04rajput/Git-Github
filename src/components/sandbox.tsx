@@ -9,57 +9,65 @@ import {
 } from "@/content/sandbox-scenarios";
 import { pushAsTeammate } from "@/git/remote-commands";
 import {
-  createSession,
-  describeLocation,
-  submitCommand,
-  type TerminalSession,
-} from "@/session/terminal-session";
+  addMoment,
+  getShownSession,
+  startHistory,
+  submitToHistory,
+  type SandboxHistory,
+} from "@/session/sandbox-history";
+import { describeLocation } from "@/session/terminal-session";
 import { useCommandPreview } from "@/session/use-command-preview";
 import { focusOnDesktop, useTypist } from "@/session/use-typist";
+import { RewindSlider } from "./rewind-slider";
 import { Stage } from "./stage";
 import { Terminal } from "./terminal";
 
 type SandboxAction =
   | { type: "submit"; input: string }
   | { type: "load"; scenario: SandboxScenario }
-  | { type: "teammate-push" };
+  | { type: "teammate-push" }
+  | { type: "rewind"; position: number };
 
-const createScenarioSession = (scenario: SandboxScenario) =>
-  createSession(createScenarioRepository(scenario));
+const startScenario = (scenario: SandboxScenario) =>
+  startHistory(createScenarioRepository(scenario));
 
-function updateSandbox(session: TerminalSession, action: SandboxAction): TerminalSession {
+function updateSandbox(history: SandboxHistory, action: SandboxAction): SandboxHistory {
   switch (action.type) {
     case "submit":
-      return submitCommand(session, action.input);
+      return submitToHistory(history, action.input);
     case "load":
-      return createScenarioSession(action.scenario);
+      return startScenario(action.scenario);
     case "teammate-push": {
+      const session = getShownSession(history);
       const { repository } = session;
       const commitNumber = repository.sequence + 1;
-      return {
-        ...session,
-        repository: pushAsTeammate(repository, "main", `Teammate's change ${commitNumber}`, {
-          path: `teammate-${commitNumber}.txt`,
-          content: "Written by someone else.",
-        }),
-      };
+      const nextRepository = pushAsTeammate(
+        repository,
+        "main",
+        `Teammate's change ${commitNumber}`,
+        { path: `teammate-${commitNumber}.txt`, content: "Written by someone else." },
+      );
+      return addMoment(history, {
+        session: { ...session, repository: nextRepository },
+        command: null,
+      });
     }
+    case "rewind":
+      return { ...history, position: action.position };
   }
 }
 
 export function Sandbox() {
-  const [session, dispatch] = useReducer(
-    updateSandbox,
-    SANDBOX_SCENARIOS[0],
-    createScenarioSession,
-  );
+  const [history, dispatch] = useReducer(updateSandbox, SANDBOX_SCENARIOS[0], startScenario);
   const [scenarioName, setScenarioName] = useState(SANDBOX_SCENARIOS[0].name);
   /** A new key replays the opening of the timeline after loading a scenario. */
   const [attempt, setAttempt] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const submit = useCallback((input: string) => dispatch({ type: "submit", input }), []);
   const { input, changeInput, insertWord } = useTypist(submit);
-  const { repository } = session;
+  const { repository, entries } = getShownSession(history);
+  const lastPosition = history.moments.length - 1;
+  const rewoundCount = lastPosition - history.position;
   const preview = useCommandPreview(repository, input);
 
   const fillPrompt = (command: string) => {
@@ -70,19 +78,33 @@ export function Sandbox() {
   return (
     <main className="lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)] lg:grid-rows-[minmax(280px,1.3fr)_minmax(290px,1fr)]">
       <h1 className="sr-only">Sandbox</h1>
-      <Stage
-        key={attempt}
-        repository={repository}
-        previewedRepository={preview?.repository}
-        onSelectCommit={(commitId) => {
-          insertWord(commitId);
-          focusOnDesktop(inputRef.current);
-        }}
-        className={`sticky top-0 z-20 border-y border-line bg-field lg:static lg:h-auto ${repository.remote ? "h-[58dvh]" : "h-[42dvh]"}`}
-      />
+      <div
+        className={`sticky top-0 z-20 flex flex-col border-y border-line bg-field lg:static lg:h-auto lg:min-h-0 ${repository.remote ? "h-[58dvh]" : "h-[42dvh]"}`}
+      >
+        <Stage
+          key={attempt}
+          repository={repository}
+          previewedRepository={preview?.repository}
+          onSelectCommit={(commitId) => {
+            insertWord(commitId);
+            focusOnDesktop(inputRef.current);
+          }}
+          className="min-h-0 flex-1"
+        />
+        {lastPosition > 0 && (
+          <RewindSlider
+            history={history}
+            onRewind={(position) => dispatch({ type: "rewind", position })}
+            onReturn={() => {
+              dispatch({ type: "rewind", position: lastPosition });
+              focusOnDesktop(inputRef.current);
+            }}
+          />
+        )}
+      </div>
       <div className="lg:grid lg:min-h-0 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
         <Terminal
-          entries={session.entries}
+          entries={entries}
           location={describeLocation(repository)}
           input={input}
           inputRef={inputRef}
@@ -92,6 +114,11 @@ export function Sandbox() {
             changeInput("");
           }}
           preview={preview}
+          notice={
+            rewoundCount > 0
+              ? `You rewound ${rewoundCount === 1 ? "1 change" : `${rewoundCount} changes`}. Change anything here, and ${rewoundCount === 1 ? "it's" : "they're"} gone for good.`
+              : undefined
+          }
           greeting="No tasks here. Type help to see every command, or pick one from the list."
           className="min-h-64 lg:min-h-0"
         />

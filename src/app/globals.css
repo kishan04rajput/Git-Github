@@ -98,6 +98,52 @@
     overflow-wrap: anywhere;
   }
 
+  /* The handle is a knot on a strand that is lit up to the moment on screen. */
+  .rewind-range {
+    --handle: 18px;
+    --track: linear-gradient(
+      to right,
+      var(--color-gold) calc(var(--handle) / 2 + var(--progress) * (100% - var(--handle))),
+      var(--color-line) 0
+    );
+    width: 100%;
+    height: 2.75rem;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .rewind-range::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--track);
+  }
+
+  .rewind-range::-moz-range-track {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--track);
+  }
+
+  .rewind-range::-webkit-slider-thumb {
+    width: var(--handle);
+    height: var(--handle);
+    margin-top: calc((3px - var(--handle)) / 2);
+    appearance: none;
+    border: 3px solid var(--color-gold);
+    border-radius: 50%;
+    background: var(--color-ink);
+  }
+
+  .rewind-range::-moz-range-thumb {
+    box-sizing: border-box;
+    width: var(--handle);
+    height: var(--handle);
+    border: 3px solid var(--color-gold);
+    border-radius: 50%;
+    background: var(--color-ink);
+  }
+
   /* Timeline knots and labels. TimelineAnimator positions their parents. */
   .timeline-stage {
     scrollbar-width: thin;
