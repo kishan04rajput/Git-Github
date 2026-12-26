@@ -20,7 +20,7 @@ import { useCommandPreview } from "@/session/use-command-preview";
 import { focusOnDesktop, useTypist } from "@/session/use-typist";
 import { RewindSlider } from "./rewind-slider";
 import { Stage } from "./stage";
-import { Terminal } from "./terminal";
+import { Terminal, type TerminalInput } from "./terminal";
 
 type SandboxAction =
   | { type: "submit"; input: string }
@@ -62,10 +62,10 @@ export function Sandbox() {
   const [scenarioName, setScenarioName] = useState(SANDBOX_SCENARIOS[0].name);
   /** A new key replays the opening of the timeline after loading a scenario. */
   const [attempt, setAttempt] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<TerminalInput>(null);
   const submit = useCallback((input: string) => dispatch({ type: "submit", input }), []);
-  const { input, changeInput, insertWord } = useTypist(submit);
   const { repository, entries } = getShownSession(history);
+  const { input, changeInput, insertWord } = useTypist(submit, repository.editor);
   const lastPosition = history.moments.length - 1;
   const rewoundCount = lastPosition - history.position;
   const preview = useCommandPreview(repository, input);
@@ -106,12 +106,13 @@ export function Sandbox() {
         <Terminal
           entries={entries}
           location={describeLocation(repository)}
+          editor={repository.editor}
           input={input}
           inputRef={inputRef}
           onInputChange={changeInput}
           onSubmit={(submittedInput) => {
-            if (submittedInput.trim() !== "") submit(submittedInput);
-            changeInput("");
+            if (repository.editor || submittedInput.trim() !== "") submit(submittedInput);
+            if (!repository.editor) changeInput("");
           }}
           preview={preview}
           notice={
@@ -164,10 +165,11 @@ export function Sandbox() {
                     <li key={command}>
                       <button
                         type="button"
+                        disabled={repository.editor !== null}
                         onClick={() => fillPrompt(command)}
-                        className="group w-full py-2 text-left"
+                        className="group w-full py-2 text-left disabled:opacity-55"
                       >
-                        <span className="block font-mono text-sm text-gold underline-offset-4 group-hover:underline">
+                        <span className="block font-mono text-sm text-gold underline-offset-4 group-enabled:group-hover:underline">
                           {command}
                         </span>
                         <span className="block text-sm text-ink-muted">{meaning}</span>

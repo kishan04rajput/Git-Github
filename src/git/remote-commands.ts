@@ -11,27 +11,55 @@ import {
   findMergeBase,
   getAncestors,
   getCurrentBranch,
+  getSubject,
   isAncestor,
   mergeTrees,
 } from "./repository";
 import {
   CommandError,
+  type CommandResult,
   type Commit,
   type CommitStore,
+  type PullRequest,
   type RemoteRepository,
   type Repository,
 } from "./types";
 
 const ACCOUNT = "you";
 
-function requireRemote(repository: Repository): RemoteRepository {
-  if (!repository.remote) {
-    throw new CommandError(
-      "fatal: 'origin' does not appear to be a git repository",
-      "Connect one with git remote add origin https://github.com/you/gitTimeline.git",
-    );
-  }
-  return repository.remote;
+function requireRemote(repository: Repository, name = "origin"): RemoteRepository {
+  const remote = getConnectedRemotes(repository).get(name);
+  if (remote) return remote;
+  const { original } = repository;
+  const isKnownName = name === "origin" || (name === "upstream" && original);
+  const url = name === "upstream" ? original?.url : "https://github.com/you/gitTimeline.git";
+  throw new CommandError(
+    `fatal: '${name}' does not appear to be a git repository`,
+    isKnownName ? `Connect one with git remote add ${name} ${url}` : undefined,
+  );
+}
+
+/** The remotes that `git remote` would list. */
+function getConnectedRemotes({ remote, original }: Repository): Map<string, RemoteRepository> {
+  const remotes = new Map<string, RemoteRepository>();
+  if (remote) remotes.set("origin", remote);
+  if (original?.isConnected) remotes.set("upstream", original);
+  return remotes;
+}
+
+/** Where pull requests are opened: in the original, or in your own repository if it isn't a fork. */
+function getPullRequestHome(repository: Repository): RemoteRepository {
+  return repository.original ?? requireRemote(repository);
+}
+
+/** Changes the original if there is one, and your own repository on GitHub otherwise. */
+function updatePullRequestHome(
+  repository: Repository,
+  changes: Partial<RemoteRepository>,
+): Repository {
+  return repository.original
+    ? { ...repository, original: { ...repository.original, ...changes } }
+    : { ...repository, remote: { ...requireRemote(repository), ...changes } };
 }
 
 function requireBranch(repository: Repository): string {
@@ -54,20 +82,23 @@ export const manageRemotes: Command = (repository, commandArguments) => {
   const [action, name, url] = positionals;
 
   if (!action) {
-    if (!repository.remote) return succeed(repository);
-    const { url: remoteUrl } = repository.remote;
-    return succeed(
-      repository,
+    const lines = [...getConnectedRemotes(repository)].map(([remoteName, remote]) =>
       flags.has("--verbose")
-        ? `origin  ${remoteUrl} (fetch)\norigin  ${remoteUrl} (push)`
-        : "origin",
+        ? `${remoteName}  ${remote.url} (fetch)\n${remoteName}  ${remote.url} (push)`
+        : remoteName,
     );
+    return succeed(repository, lines.join("\n"));
   }
   if (action !== "add" || !name || !url) {
-    throw new CommandError("usage: git remote add origin <url>");
+    throw new CommandError("usage: git remote add <name> <url>");
   }
+  if (name === "upstream" && repository.original) return connectOriginal(repository, url);
   if (name !== "origin") {
-    throw new CommandError("This site simulates one remote, and it has to be called origin.");
+    throw new CommandError(
+      repository.original
+        ? "This site simulates two remotes, called origin and upstream."
+        : "This site simulates one remote here, and it has to be called origin.",
+    );
   }
   if (repository.remote) throw new CommandError("error: remote origin already exists.");
   return succeed({
@@ -76,15 +107,30 @@ export const manageRemotes: Command = (repository, commandArguments) => {
   });
 };
 
+function connectOriginal(repository: Repository, url: string): CommandResult {
+  const original = repository.original!;
+  if (original.isConnected) throw new CommandError("error: remote upstream already exists.");
+  if (url !== original.url) {
+    throw new CommandError(
+      `This site doesn't know a repository at ${url}`,
+      `The original is at ${original.url}`,
+    );
+  }
+  return succeed({ ...repository, original: { ...original, isConnected: true } });
+}
+
 export const push: Command = (repository, commandArguments) => {
   const { flags, positionals } = parseArguments(commandArguments, {
     flags: ["--set-upstream", "--force", "--force-with-lease"],
     aliases: { "-u": "--set-upstream", "-f": "--force" },
   });
-  const remote = requireRemote(repository);
   const [remoteName, namedBranch] = positionals;
-  if (remoteName && remoteName !== "origin") {
-    throw new CommandError(`fatal: '${remoteName}' does not appear to be a git repository`);
+  const remote = requireRemote(repository, remoteName);
+  if (remoteName === "upstream") {
+    throw new CommandError(
+      `remote: Permission to ${getFullName(remote)}.git denied to ${ACCOUNT}.\nfatal: unable to access '${remote.url}': The requested URL returned error: 403`,
+      "The original isn't yours to change. Push to your fork, origin, and open a pull request.",
+    );
   }
 
   const branch = namedBranch ?? requireBranch(repository);
@@ -151,14 +197,33 @@ export const push: Command = (repository, commandArguments) => {
   );
 };
 
-export const fetch: Command = (repository) => {
-  const remote = requireRemote(repository);
+export const fetch: Command = (repository, commandArguments) => {
+  const { flags, positionals } = parseArguments(commandArguments, {
+    flags: ["--all", "--prune"],
+    aliases: { "-p": "--prune" },
+  });
+  if (!flags.has("--all")) return fetchRemote(repository, positionals[0] ?? "origin");
+
+  let result = succeed(repository);
+  for (const name of getConnectedRemotes(repository).keys()) {
+    const { repository: fetchedRepository, output } = fetchRemote(result.repository, name);
+    result = {
+      repository: fetchedRepository,
+      output: [...result.output, ...toOutput(`Fetching ${name}`, "plain"), ...output],
+      succeeded: true,
+    };
+  }
+  return result;
+};
+
+function fetchRemote(repository: Repository, name: string): CommandResult {
+  const remote = requireRemote(repository, name);
   let commits = repository.commits;
   const remoteTracking: Record<string, string> = { ...repository.remoteTracking };
   const lines: string[] = [];
 
   for (const [branch, remoteId] of Object.entries(remote.branches)) {
-    const trackingName = `origin/${branch}`;
+    const trackingName = `${name}/${branch}`;
     const knownId = remoteTracking[trackingName];
     if (knownId === remoteId) continue;
     commits = copyHistory(remote.commits, commits, remoteId);
@@ -172,17 +237,28 @@ export const fetch: Command = (repository) => {
 
   if (lines.length > 0) lines.unshift(`From ${remote.url}`);
   return succeed({ ...repository, commits, remoteTracking }, lines.join("\n"), "success");
-};
+}
 
 export const pull: Command = (repository, commandArguments) => {
-  const { flags } = parseArguments(commandArguments, {
+  const { flags, positionals } = parseArguments(commandArguments, {
     flags: ["--rebase", "--no-rebase", "--ff-only"],
   });
   requireNoPendingOperation(repository);
   const branch = requireBranch(repository);
-  const trackingName = `origin/${branch}`;
-  const fetched = fetch(repository, []);
+  const [remoteName = "origin", remoteBranch] = positionals;
+  if (remoteName === "upstream" && !remoteBranch) {
+    requireRemote(repository, remoteName);
+    throw new CommandError(
+      "You asked to pull from the remote 'upstream', but did not specify a branch.",
+      "Name it as well: git pull upstream main",
+    );
+  }
+  const trackingName = `${remoteName}/${remoteBranch ?? branch}`;
+  const fetched = fetchRemote(repository, remoteName);
   if (!(trackingName in fetched.repository.remoteTracking)) {
+    if (remoteBranch) {
+      throw new CommandError(`fatal: couldn't find remote ref ${remoteBranch}`);
+    }
     throw new CommandError(
       "There is no tracking information for the current branch.",
       `Push it once with git push -u origin ${branch}.`,
@@ -245,12 +321,14 @@ const createPullRequest: Command = (repository, commandArguments) => {
     aliases: { "-t": "--title", "-b": "--body", "-B": "--base", "-f": "--fill" },
   });
   const remote = requireRemote(repository);
+  const home = getPullRequestHome(repository);
   const headBranch = requireBranch(repository);
+  const headName = repository.original ? `${ACCOUNT}:${headBranch}` : headBranch;
   const baseBranch = values["--base"] ?? "main";
   const headId = remote.branches[headBranch];
-  const baseId = remote.branches[baseBranch];
+  const baseId = home.branches[baseBranch];
 
-  if (headBranch === baseBranch) {
+  if (headBranch === baseBranch && !repository.original) {
     throw new CommandError(
       `A pull request needs two branches, and you are on ${baseBranch}.`,
       "Do the work on its own branch, then push that branch.",
@@ -263,10 +341,10 @@ const createPullRequest: Command = (repository, commandArguments) => {
     );
   }
   if (!baseId) throw new CommandError(`GitHub doesn't have the branch ${baseBranch} yet.`);
-  if (isAncestor(remote.commits, headId, baseId)) {
-    throw new CommandError(`No commits between ${baseBranch} and ${headBranch}`);
+  if (headId in home.commits && isAncestor(home.commits, headId, baseId)) {
+    throw new CommandError(`No commits between ${baseBranch} and ${headName}`);
   }
-  const existingPullRequest = remote.pullRequests.find(
+  const existingPullRequest = home.pullRequests.find(
     (pullRequest) => pullRequest.state === "open" && pullRequest.headBranch === headBranch,
   );
   if (existingPullRequest) {
@@ -275,29 +353,26 @@ const createPullRequest: Command = (repository, commandArguments) => {
     );
   }
 
-  const title = flags.has("--fill") ? remote.commits[headId].message : values["--title"]?.trim();
+  const title = flags.has("--fill") ? getSubject(remote.commits[headId].message) : values["--title"]?.trim();
   if (!title) {
     throw new CommandError("Give the pull request a title with --title, or use --fill.");
   }
-  const number = remote.pullRequests.length + 1;
+  const number = home.pullRequests.length + 1;
+  const homeName = repository.original ? getFullName(home) : `${ACCOUNT}/gitTimeline`;
   return succeed(
-    {
-      ...repository,
-      remote: {
-        ...remote,
-        pullRequests: [
-          ...remote.pullRequests,
-          { number, title, headBranch, baseBranch, state: "open" },
-        ],
-      },
-    },
-    `Creating pull request for ${headBranch} into ${baseBranch} in ${ACCOUNT}/gitTimeline\nhttps://github.com/${ACCOUNT}/gitTimeline/pull/${number}`,
+    updatePullRequestHome(repository, {
+      pullRequests: [
+        ...home.pullRequests,
+        { number, title, headBranch, baseBranch, state: "open" },
+      ],
+    }),
+    `Creating pull request for ${headName} into ${baseBranch} in ${homeName}\nhttps://github.com/${homeName}/pull/${number}`,
     "success",
   );
 };
 
 const listPullRequests: Command = (repository) => {
-  const openPullRequests = requireRemote(repository).pullRequests.filter(
+  const openPullRequests = getPullRequestHome(repository).pullRequests.filter(
     (pullRequest) => pullRequest.state === "open",
   );
   return succeed(
@@ -315,9 +390,9 @@ const mergePullRequest: Command = (repository, commandArguments) => {
     flags: ["--merge", "--squash"],
     aliases: { "-m": "--merge", "-s": "--squash" },
   });
-  const remote = requireRemote(repository);
+  const home = getPullRequestHome(repository);
   const currentBranch = getCurrentBranch(repository);
-  const pullRequest = remote.pullRequests.find((candidate) =>
+  const pullRequest = home.pullRequests.find((candidate) =>
     positionals[0]
       ? String(candidate.number) === positionals[0].replace("#", "")
       : candidate.state === "open" && candidate.headBranch === currentBranch,
@@ -325,6 +400,12 @@ const mergePullRequest: Command = (repository, commandArguments) => {
   if (!pullRequest) throw new CommandError("no pull requests found for this branch");
   if (pullRequest.state === "merged") {
     throw new CommandError(`Pull request #${pullRequest.number} was already merged`);
+  }
+  if (repository.original) {
+    throw new CommandError(
+      `You don't have permission to merge pull requests in ${getFullName(home)}`,
+      "Only the people who own the original can let your work in.",
+    );
   }
   if (flags.has("--merge") === flags.has("--squash")) {
     throw new CommandError(
@@ -334,14 +415,10 @@ const mergePullRequest: Command = (repository, commandArguments) => {
   }
 
   const { number, title, headBranch, baseBranch } = pullRequest;
-  const headId = remote.branches[headBranch];
-  const baseId = remote.branches[baseBranch];
-  const mergeBaseId = findMergeBase(remote.commits, baseId, headId);
-  const { tree, conflictedPaths } = mergeTrees(
-    mergeBaseId ? remote.commits[mergeBaseId].tree : {},
-    remote.commits[baseId].tree,
-    remote.commits[headId].tree,
-    { ours: baseBranch, theirs: headBranch },
+  const { repository: mergedRepository, conflictedPaths } = completePullRequest(
+    repository,
+    pullRequest,
+    flags.has("--merge") ? "merge" : "squash",
   );
   if (conflictedPaths.length > 0) {
     throw new CommandError(
@@ -350,27 +427,66 @@ const mergePullRequest: Command = (repository, commandArguments) => {
     );
   }
 
-  const mergedRepository = addRemoteCommit(repository, baseBranch, {
-    parents: flags.has("--merge") ? [baseId, headId] : [baseId],
-    message: flags.has("--merge")
-      ? `Merge pull request #${number} from ${ACCOUNT}/${headBranch}`
-      : `${title} (#${number})`,
-    tree,
-  });
   return succeed(
-    {
-      ...mergedRepository,
-      remote: {
-        ...mergedRepository.remote!,
-        pullRequests: remote.pullRequests.map((candidate) =>
-          candidate.number === number ? { ...candidate, state: "merged" } : candidate,
-        ),
-      },
-    },
+    mergedRepository,
     `${flags.has("--merge") ? "Merged" : "Squashed and merged"} pull request #${number} (${title})`,
     "success",
   );
 };
+
+function completePullRequest(
+  repository: Repository,
+  { number, title, headBranch, baseBranch }: PullRequest,
+  method: "merge" | "squash",
+): { repository: Repository; conflictedPaths: string[] } {
+  const remote = requireRemote(repository);
+  const home = getPullRequestHome(repository);
+  const headId = remote.branches[headBranch];
+  const baseId = home.branches[baseBranch];
+  const commits = copyHistory(remote.commits, home.commits, headId);
+  const mergeBaseId = findMergeBase(commits, baseId, headId);
+  const { tree, conflictedPaths } = mergeTrees(
+    mergeBaseId ? commits[mergeBaseId].tree : {},
+    commits[baseId].tree,
+    commits[headId].tree,
+    { ours: baseBranch, theirs: headBranch },
+  );
+  const pullRequests = home.pullRequests.map((candidate) =>
+    candidate.number === number ? { ...candidate, state: "merged" as const } : candidate,
+  );
+  return {
+    repository: addRemoteCommit(
+      updatePullRequestHome(repository, {
+        commits: method === "merge" ? commits : home.commits,
+        pullRequests,
+      }),
+      baseBranch,
+      {
+        parents: method === "merge" ? [baseId, headId] : [baseId],
+        message:
+          method === "merge"
+            ? `Merge pull request #${number} from ${ACCOUNT}/${headBranch}`
+            : `${title} (#${number})`,
+        tree,
+      },
+    ),
+    conflictedPaths,
+  };
+}
+
+/** The owners of the original merge every pull request that is open. */
+export function mergeAsOwner(repository: Repository): Repository {
+  return getPullRequestHome(repository)
+    .pullRequests.filter(({ state }) => state === "open")
+    .reduce(
+      (current, pullRequest) => completePullRequest(current, pullRequest, "merge").repository,
+      repository,
+    );
+}
+
+function getFullName({ url }: RemoteRepository): string {
+  return url.replace("https://github.com/", "").replace(/\.git$/, "");
+}
 
 /** Creates a commit that only exists on GitHub until somebody fetches it. */
 function addRemoteCommit(
@@ -378,37 +494,35 @@ function addRemoteCommit(
   branch: string,
   details: Pick<Commit, "parents" | "message" | "tree">,
 ): Repository {
-  const remote = requireRemote(repository);
+  const home = getPullRequestHome(repository);
   const sequence = repository.sequence + 1;
   const commit = buildCommit(
-    { ...repository.commits, ...remote.commits },
+    { ...repository.commits, ...home.commits },
     { ...details, sequence, bornOn: branch },
   );
   return {
-    ...repository,
+    ...updatePullRequestHome(repository, {
+      commits: { ...home.commits, [commit.id]: commit },
+      branches: { ...home.branches, [branch]: commit.id },
+    }),
     sequence,
-    remote: {
-      ...remote,
-      commits: { ...remote.commits, [commit.id]: commit },
-      branches: { ...remote.branches, [branch]: commit.id },
-    },
   };
 }
 
-/** Somebody else pushes a commit to GitHub while you are working. */
+/** Somebody else pushes a commit to GitHub while you are working. In a fork: to the original. */
 export function pushAsTeammate(
   repository: Repository,
   branch: string,
   message: string,
   file: { path: string; content: string },
 ): Repository {
-  const remote = requireRemote(repository);
-  const parentId = remote.branches[branch];
+  const home = getPullRequestHome(repository);
+  const parentId = home.branches[branch];
   return addRemoteCommit(repository, branch, {
     parents: parentId ? [parentId] : [],
     message,
     tree: {
-      ...(parentId ? remote.commits[parentId].tree : {}),
+      ...(parentId ? home.commits[parentId].tree : {}),
       [file.path]: file.content,
     },
   });

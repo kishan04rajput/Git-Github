@@ -32,7 +32,8 @@ export function submitToHistory(history: SandboxHistory, input: string): Sandbox
   const shownMoment = moments[position];
   const session = submitCommand(shownMoment.session, input);
   if (session.repository !== shownMoment.session.repository) {
-    return addMoment(history, { session, command: input.trim() });
+    const command = shownMoment.session.repository.editor ? session.lastCommand : input.trim();
+    return addMoment(history, { session, command });
   }
   // Only looking around, so the later moments can stay.
   return { moments: moments.with(position, { ...shownMoment, session }), position };

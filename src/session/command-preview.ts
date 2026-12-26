@@ -7,7 +7,7 @@ import {
   getHeadTree,
 } from "@/git/repository";
 import { runCommand, splitWords } from "@/git/run-command";
-import type { CommitStore, Repository } from "@/git/types";
+import type { CommitStore, RemoteRepository, Repository } from "@/git/types";
 
 export interface ResetOption {
   mode: "--soft" | "--mixed" | "--hard";
@@ -29,10 +29,15 @@ export interface CommandPreview {
 export function previewCommand(repository: Repository, input: string): CommandPreview | null {
   if (input.trim() === "") return null;
   const result = runCommand(repository, input);
-  const next = result.repository;
-  if (next === repository) return null;
+  if (result.repository === repository) return null;
+  const { repository: next, messageCount } = acceptMessages(result.repository);
 
   const sentences = describeOutcome(repository, next, input);
+  if (messageCount > 0) {
+    sentences.unshift(
+      messageCount === 1 ? "Git asks for a message." : `Git asks for ${messageCount} messages.`,
+    );
+  }
   const resetOptions = compareResets(repository, input);
   if (sentences.length === 0 && resetOptions.length === 0) return null;
 
@@ -43,8 +48,21 @@ export function previewCommand(repository: Repository, input: string): CommandPr
   return { repository: next, summary: sentences.join(" "), resetOptions };
 }
 
+/** Keeps every message that Git suggests, to see where the rebase ends up. */
+function acceptMessages(repository: Repository): { repository: Repository; messageCount: number } {
+  let next = repository;
+  let messageCount = 0;
+  while (next.editor?.file === "COMMIT_EDITMSG") {
+    next = runCommand(next, next.editor.text).repository;
+    messageCount += 1;
+  }
+  return { repository: next, messageCount };
+}
+
 function describeOutcome(current: Repository, next: Repository, input: string): string[] {
   if (!current.isInitialized && next.isInitialized) return ["Git starts watching this folder."];
+
+  if (next.editor) return ["Git opens a list of commits for you to edit. Nothing changes yet."];
 
   const { pendingOperation } = next;
   if (pendingOperation && pendingOperation.incomingCommitId !== current.pendingOperation?.incomingCommitId) {
@@ -117,7 +135,24 @@ function describeCommits(current: Repository, next: Repository): string[] {
   ];
 }
 
-function describeGitHub({ remote: current }: Repository, { remote: next }: Repository): string[] {
+function describeGitHub(current: Repository, next: Repository): string[] {
+  if (!current.original || !next.original) {
+    return describeRemote(current.remote, next.remote, "GitHub");
+  }
+  if (!current.original.isConnected && next.original.isConnected) {
+    return ["Your machine gets to know the original as `upstream`."];
+  }
+  return [
+    ...describeRemote(current.original, next.original, "The original"),
+    ...describeRemote(current.remote, next.remote, "Your fork"),
+  ];
+}
+
+function describeRemote(
+  current: RemoteRepository | null,
+  next: RemoteRepository | null,
+  owner: string,
+): string[] {
   if (!next || next === current) return [];
   if (!current) return ["This repository gets connected to GitHub."];
 
@@ -125,8 +160,8 @@ function describeGitHub({ remote: current }: Repository, { remote: next }: Repos
     .filter(([name, commitId]) => current.branches[name] !== commitId)
     .map(([name, commitId]) =>
       name in current.branches
-        ? `GitHub's \`${name}\` moves to \`${commitId}\`.`
-        : `GitHub gets the branch \`${name}\`.`,
+        ? `${owner}'s \`${name}\` moves to \`${commitId}\`.`
+        : `${owner} gets the branch \`${name}\`.`,
     );
   const nextIds = getReachableIds(next.commits, Object.values(next.branches));
   const lostCount = [...getReachableIds(current.commits, Object.values(current.branches))].filter(

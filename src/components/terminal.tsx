@@ -1,16 +1,23 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import type { OutputLine } from "@/git/types";
+import type { OpenEditor, OutputLine } from "@/git/types";
 import type { CommandPreview } from "@/session/command-preview";
 import type { TerminalEntry } from "@/session/terminal-session";
+import { focusOnDesktop } from "@/session/use-typist";
 import { RichText } from "./rich-text";
+import { TextEditor } from "./text-editor";
+
+/** The prompt, or the editor while one is open. */
+export type TerminalInput = HTMLInputElement | HTMLTextAreaElement;
 
 interface TerminalProps {
   entries: TerminalEntry[];
   location: string;
+  /** Takes the place of the prompt while Git waits for a file to be saved. */
+  editor: OpenEditor | null;
   input: string;
-  inputRef: RefObject<HTMLInputElement | null>;
+  inputRef: RefObject<TerminalInput | null>;
   onInputChange: (input: string) => void;
   onSubmit: (input: string) => void;
   /** Shown while nothing has been typed yet. */
@@ -32,6 +39,7 @@ const TONE_CLASSES: Record<OutputLine["tone"], string> = {
 export function Terminal({
   entries,
   location,
+  editor,
   input,
   inputRef,
   onInputChange,
@@ -49,6 +57,17 @@ export function Terminal({
     const scrollArea = scrollRef.current!;
     scrollArea.scrollTop = scrollArea.scrollHeight;
   }, [entries, preview]);
+
+  // The prompt and the editor replace each other. Whoever was typing can go on in the new one.
+  const shownEditorRef = useRef(editor);
+  useEffect(() => {
+    if (shownEditorRef.current === editor) return;
+    shownEditorRef.current = editor;
+    const { activeElement, body } = document;
+    if (activeElement !== body && activeElement !== inputRef.current) return;
+    focusOnDesktop(inputRef.current);
+    inputRef.current?.setSelectionRange(0, 0);
+  }, [editor, inputRef]);
 
   const recallCommand = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
@@ -93,47 +112,68 @@ export function Terminal({
           {notice}
         </p>
       )}
-      <form
-        className="flex items-baseline gap-[1ch]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setHistoryOffset(0);
-          onSubmit(input);
-        }}
-      >
-        <label htmlFor="terminal-input" className="shrink-0">
-          <Prompt location={location} />
-          <span className="sr-only">Type a command</span>
-        </label>
-        {/* 16px keeps iOS from zooming in on focus. */}
-        <input
-          id="terminal-input"
-          ref={inputRef}
-          value={input}
-          onChange={(event) => onInputChange(event.target.value)}
-          onKeyDown={recallCommand}
-          autoCapitalize="off"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="go"
-          aria-describedby={
-            [notice && "terminal-notice", preview && "command-preview"].filter(Boolean).join(" ") ||
-            undefined
-          }
-          className="min-w-0 flex-1 bg-transparent py-1 text-base caret-gold outline-none"
-        />
-      </form>
-      {preview && <PreviewNote preview={preview} />}
+      {editor ? (
+        <TextEditor
+          editor={editor}
+          text={input}
+          textRef={inputRef as RefObject<HTMLTextAreaElement | null>}
+          onTextChange={onInputChange}
+          onSave={onSubmit}
+        >
+          {preview && <PreviewNote condition="If you save this:" preview={preview} />}
+        </TextEditor>
+      ) : (
+        <>
+          <form
+            className="flex items-baseline gap-[1ch]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setHistoryOffset(0);
+              onSubmit(input);
+            }}
+          >
+            <label htmlFor="terminal-input" className="shrink-0">
+              <Prompt location={location} />
+              <span className="sr-only">Type a command</span>
+            </label>
+            {/* 16px keeps iOS from zooming in on focus. */}
+            <input
+              id="terminal-input"
+              ref={inputRef as RefObject<HTMLInputElement | null>}
+              value={input}
+              onChange={(event) => onInputChange(event.target.value)}
+              onKeyDown={recallCommand}
+              autoCapitalize="off"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
+              aria-describedby={
+                [notice && "terminal-notice", preview && "command-preview"]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
+              className="min-w-0 flex-1 bg-transparent py-1 text-base caret-gold outline-none"
+            />
+          </form>
+          {preview && <PreviewNote condition="If you press Enter:" preview={preview} />}
+        </>
+      )}
     </div>
   );
 }
 
-function PreviewNote({ preview: { summary, resetOptions } }: { preview: CommandPreview }) {
+function PreviewNote({
+  condition,
+  preview: { summary, resetOptions },
+}: {
+  condition: string;
+  preview: CommandPreview;
+}) {
   return (
     <div id="command-preview" className="mt-1 max-w-[70ch] font-sans text-ink-muted">
       <p>
-        <span className="font-semibold text-ink">If you press Enter:</span>{" "}
+        <span className="font-semibold text-ink">{condition}</span>{" "}
         <RichText text={summary || "Your files and history stay as they are."} />
       </p>
       {resetOptions.length > 0 && (

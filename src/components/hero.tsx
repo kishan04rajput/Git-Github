@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { createRepository } from "@/git/repository";
-import { createSession, describeLocation, submitCommand } from "@/session/terminal-session";
+import {
+  createSession,
+  describeLocation,
+  submitCommand,
+  type TerminalSession,
+} from "@/session/terminal-session";
 import { suggestCommands } from "@/session/suggest-commands";
 import { focusOnDesktop, useTypist } from "@/session/use-typist";
 import { createLocalView } from "@/timeline/graph-view";
@@ -21,8 +26,26 @@ const OPENING_DELAY = 900;
 const createOpeningSession = () =>
   createSession(createRepository({ isInitialized: true, stagesChangesAutomatically: true }));
 
+/** The demo has no room for an editor, so nothing here may open one. */
+function submitToDemo(session: TerminalSession, input: string): TerminalSession {
+  const nextSession = submitCommand(session, input);
+  if (!nextSession.repository.editor) return nextSession;
+  const lastEntry = nextSession.entries.at(-1)!;
+  return {
+    ...nextSession,
+    repository: session.repository,
+    entries: [
+      ...session.entries,
+      {
+        ...lastEntry,
+        output: [{ text: "This one opens an editor. Try it in the sandbox.", tone: "plain" }],
+      },
+    ],
+  };
+}
+
 export function Hero() {
-  const [session, submit] = useReducer(submitCommand, null, createOpeningSession);
+  const [session, submit] = useReducer(submitToDemo, null, createOpeningSession);
   const inputRef = useRef<HTMLInputElement>(null);
   const { input, isTyping, changeInput, insertWord, typeCommands, stopTyping } = useTypist(submit);
   const { repository } = session;

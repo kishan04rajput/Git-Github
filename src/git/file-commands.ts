@@ -7,8 +7,10 @@ import {
   getCurrentBranch,
   getHeadCommitId,
   getHeadTree,
+  getSubject,
   getUnresolvedPaths,
   moveHead,
+  replaceHeadCommit,
   requireHeadCommitId,
 } from "./repository";
 import { CommandError, type FileTree, type OutputLine, type Repository } from "./types";
@@ -382,19 +384,18 @@ function stageInventedChange(repository: Repository, message: string): Repositor
 }
 
 function amendCommit(repository: Repository, newMessage: string | undefined) {
-  const replacedCommit = repository.commits[requireHeadCommitId(repository)];
-  const message = newMessage?.trim() || replacedCommit.message;
-  const { repository: committedRepository, commitId } = addCommit(repository, {
-    parents: replacedCommit.parents,
-    message,
-    tree: repository.index,
-    bornOn: replacedCommit.bornOn,
-  });
+  const message =
+    newMessage?.trim() || repository.commits[requireHeadCommitId(repository)].message;
+  const {
+    repository: amendedRepository,
+    commitId,
+    replacedId,
+  } = replaceHeadCommit(repository, message, "commit (amend)");
   return {
-    ...succeed(moveHead(committedRepository, commitId, `commit (amend): ${message}`)),
+    ...succeed(amendedRepository),
     output: [
-      ...toOutput(`[${describeHead(repository)} ${commitId}] ${message}`, "success"),
-      ...toOutput(`${replacedCommit.id} was replaced, not edited. It is in the void now.`, "hint"),
+      ...toOutput(`[${describeHead(repository)} ${commitId}] ${getSubject(message)}`, "success"),
+      ...toOutput(`${replacedId} was replaced, not edited. It is in the void now.`, "hint"),
     ],
   };
 }

@@ -21,7 +21,9 @@ export function createRepository(
     reflog: [],
     stashes: [],
     pendingOperation: null,
+    editor: null,
     remote: null,
+    original: null,
     remoteTracking: {},
     upstreamBranches: [],
     stagesChangesAutomatically: options.stagesChangesAutomatically ?? false,
@@ -124,6 +126,11 @@ export function sortByAge(commits: CommitStore, commitIds: string[]): string[] {
   );
 }
 
+/** The first line of a message, which is all that most of Git shows. */
+export function getSubject(message: string): string {
+  return message.split("\n", 1)[0];
+}
+
 /** FNV-1a, shortened to the seven characters Git shows by default. */
 function hashText(text: string): string {
   let hash = 0x811c9dc5;
@@ -179,6 +186,26 @@ export function moveHead(
   return head.kind === "branch"
     ? { ...movedRepository, branches: { ...repository.branches, [head.name]: commitId } }
     : { ...movedRepository, head: { kind: "detached", commitId } };
+}
+
+/** Puts a new commit with what is staged in the place of the last one. */
+export function replaceHeadCommit(
+  repository: Repository,
+  message: string,
+  reason: string,
+): { repository: Repository; commitId: string; replacedId: string } {
+  const replacedCommit = repository.commits[requireHeadCommitId(repository)];
+  const { repository: committedRepository, commitId } = addCommit(repository, {
+    parents: replacedCommit.parents,
+    message,
+    tree: repository.index,
+    bornOn: replacedCommit.bornOn,
+  });
+  return {
+    repository: moveHead(committedRepository, commitId, `${reason}: ${getSubject(message)}`),
+    commitId,
+    replacedId: replacedCommit.id,
+  };
 }
 
 /** Makes the tracked files match a commit. Untracked files stay where they are. */

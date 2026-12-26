@@ -33,6 +33,7 @@ export function describeLocation({ isInitialized, head }: Repository): string {
 }
 
 export function submitCommand(session: TerminalSession, input: string): TerminalSession {
+  if (session.repository.editor) return saveToEditor(session, input);
   const command = input.trim().replace(/\s+/g, " ");
   const commandCount = session.commandCount + 1;
   if (command === "clear") {
@@ -52,6 +53,21 @@ export function submitCommand(session: TerminalSession, input: string): Terminal
         command: input.trim(),
         output,
       },
+    ],
+  };
+}
+
+/** Git picks up where it was waiting, so the output belongs to the command that opened the editor. */
+function saveToEditor(session: TerminalSession, text: string): TerminalSession {
+  const { repository, output, succeeded } = runCommand(session.repository, text);
+  const waitingEntry = session.entries.at(-1)!;
+  return {
+    ...session,
+    repository,
+    lastCommandSucceeded: succeeded,
+    entries: [
+      ...session.entries.slice(0, -1),
+      { ...waitingEntry, output: [...waitingEntry.output, ...output] },
     ],
   };
 }

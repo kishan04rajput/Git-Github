@@ -1,5 +1,5 @@
-import { getAncestors, getCurrentBranch, getHeadCommitId } from "@/git/repository";
-import type { CommitStore, Repository } from "@/git/types";
+import { getAncestors, getCurrentBranch, getHeadCommitId, getSubject } from "@/git/repository";
+import type { CommitStore, RemoteRepository, Repository } from "@/git/types";
 
 export interface GraphLabel {
   name: string;
@@ -43,15 +43,18 @@ export function createLocalView(repository: Repository): GraphView {
   };
 }
 
-export function createRemoteView(repository: Repository): GraphView | null {
-  const { remote } = repository;
-  if (!remote) return null;
+export function createRemoteView({ commits, branches }: RemoteRepository): GraphView {
   return {
     // GitHub only shows what its branches can reach.
-    commits: keepReachable(remote.commits, Object.values(remote.branches)),
-    labels: toLabels(remote.branches, "branch"),
+    commits: keepReachable(commits, Object.values(branches)),
+    labels: toLabels(branches, "branch"),
     head: null,
   };
+}
+
+/** The branch a label belongs to: `main` for `origin/main` and `upstream/main`. */
+export function getStrandName({ name, kind }: GraphLabel): string {
+  return kind === "remote-branch" ? name.slice(name.indexOf("/") + 1) : name;
 }
 
 /** What a challenge asks for, without the void that its answer may leave behind. */
@@ -84,10 +87,10 @@ export function describeView(view: GraphView): string {
     Object.keys(view.commits).length - (view.preview?.arrivingCommitIds.size ?? 0);
   if (commitCount === 0) return "An empty timeline. There are no commits yet.";
   const nameCommit = (commitId: string) =>
-    view.hidesHashes ? `"${view.commits[commitId].message}"` : commitId;
+    view.hidesHashes ? `"${getSubject(view.commits[commitId].message)}"` : commitId;
   const position = view.head
     ? view.head.branch
-      ? ` You are on ${view.head.branch}, at commit ${nameCommit(view.head.commitId)}${view.hidesHashes ? "" : `: ${view.commits[view.head.commitId].message}`}.`
+      ? ` You are on ${view.head.branch}, at commit ${nameCommit(view.head.commitId)}${view.hidesHashes ? "" : `: ${getSubject(view.commits[view.head.commitId].message)}`}.`
       : ` You are at commit ${view.head.commitId}, without a branch.`
     : "";
   const labels = view.labels
