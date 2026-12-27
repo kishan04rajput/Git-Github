@@ -23,7 +23,7 @@ export function suggestCommands(repository: Repository): string[] {
   );
   const unusedName = BRANCH_NAMES.find((name) => !(name in repository.branches));
 
-  if (currentBranch !== "main") suggestions.push("git switch main");
+  if (currentBranch !== "main" && "main" in repository.branches) suggestions.push("git switch main");
   else if (unmergedBranch) suggestions.push(`git merge ${unmergedBranch}`);
   if (unusedName && currentBranch === "main") suggestions.push(`git switch -c ${unusedName}`);
   if (getAncestors(repository.commits, headCommitId).size > 2) {

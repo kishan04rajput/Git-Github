@@ -59,8 +59,9 @@ export class TimelineAnimator {
     private readonly overlay: HTMLElement,
   ) {
     this.context = canvas.getContext("2d")!;
-    this.visibilityObserver = new IntersectionObserver(([entry]) => {
-      this.isVisible = entry.isIntersecting;
+    this.visibilityObserver = new IntersectionObserver((entries) => {
+      // A busy page can report several changes at once. The last one is how it is now.
+      this.isVisible = entries.at(-1)!.isIntersecting;
       this.requestFrame();
     });
     this.visibilityObserver.observe(stage);

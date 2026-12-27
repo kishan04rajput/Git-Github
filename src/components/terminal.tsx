@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 import type { OpenEditor, OutputLine } from "@/git/types";
 import type { CommandPreview } from "@/session/command-preview";
 import type { TerminalEntry } from "@/session/terminal-session";
-import { focusOnDesktop } from "@/session/use-typist";
+import { revealPrompt } from "@/session/use-typist";
 import { RichText } from "./rich-text";
 import { TextEditor } from "./text-editor";
 
@@ -51,12 +51,29 @@ export function Terminal({
 }: TerminalProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   /** How many commands back the arrow keys have gone. 0 is the line being typed. */
-  const [historyOffset, setHistoryOffset] = useState(0);
+  const [recalled, setRecalled] = useState({ offset: 0, entries });
+  // Any new command, or starting over, begins at the end of the list again.
+  const historyOffset = recalled.entries === entries ? recalled.offset : 0;
+  /** The unfinished line, kept while the arrow keys show older commands. */
+  const draftRef = useRef("");
 
   useEffect(() => {
     const scrollArea = scrollRef.current!;
     scrollArea.scrollTop = scrollArea.scrollHeight;
   }, [entries, preview]);
+
+  // On small screens the whole page scrolls, so output and previews can end up off the screen.
+  const promptRef = useRef<HTMLDivElement>(null);
+  const shownEntriesRef = useRef(entries);
+  useEffect(() => {
+    if (shownEntriesRef.current === entries) return;
+    shownEntriesRef.current = entries;
+    if (document.activeElement !== inputRef.current) return;
+    promptRef.current!.scrollIntoView({ block: "nearest" });
+  }, [entries, inputRef]);
+  useEffect(() => {
+    if (preview) promptRef.current!.scrollIntoView({ block: "nearest" });
+  }, [preview]);
 
   // The prompt and the editor replace each other. Whoever was typing can go on in the new one.
   const shownEditorRef = useRef(editor);
@@ -65,7 +82,7 @@ export function Terminal({
     shownEditorRef.current = editor;
     const { activeElement, body } = document;
     if (activeElement !== body && activeElement !== inputRef.current) return;
-    focusOnDesktop(inputRef.current);
+    revealPrompt(inputRef.current);
     inputRef.current?.setSelectionRange(0, 0);
   }, [editor, inputRef]);
 
@@ -76,8 +93,12 @@ export function Terminal({
       Math.max(historyOffset + (event.key === "ArrowUp" ? 1 : -1), 0),
       entries.length,
     );
-    setHistoryOffset(nextOffset);
-    onInputChange(nextOffset === 0 ? "" : entries[entries.length - nextOffset].command);
+    if (nextOffset === historyOffset) return;
+    if (historyOffset === 0) draftRef.current = input;
+    setRecalled({ offset: nextOffset, entries });
+    onInputChange(
+      nextOffset === 0 ? draftRef.current : entries[entries.length - nextOffset].command,
+    );
   };
 
   return (
@@ -112,53 +133,55 @@ export function Terminal({
           {notice}
         </p>
       )}
-      {editor ? (
-        <TextEditor
-          editor={editor}
-          text={input}
-          textRef={inputRef as RefObject<HTMLTextAreaElement | null>}
-          onTextChange={onInputChange}
-          onSave={onSubmit}
-        >
-          {preview && <PreviewNote condition="If you save this:" preview={preview} />}
-        </TextEditor>
-      ) : (
-        <>
-          <form
-            className="flex items-baseline gap-[1ch]"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setHistoryOffset(0);
-              onSubmit(input);
-            }}
+      <div ref={promptRef}>
+        {editor ? (
+          <TextEditor
+            editor={editor}
+            text={input}
+            textRef={inputRef as RefObject<HTMLTextAreaElement | null>}
+            onTextChange={onInputChange}
+            onSave={onSubmit}
           >
-            <label htmlFor="terminal-input" className="shrink-0">
-              <Prompt location={location} />
-              <span className="sr-only">Type a command</span>
-            </label>
-            {/* 16px keeps iOS from zooming in on focus. */}
-            <input
-              id="terminal-input"
-              ref={inputRef as RefObject<HTMLInputElement | null>}
-              value={input}
-              onChange={(event) => onInputChange(event.target.value)}
-              onKeyDown={recallCommand}
-              autoCapitalize="off"
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="go"
-              aria-describedby={
-                [notice && "terminal-notice", preview && "command-preview"]
-                  .filter(Boolean)
-                  .join(" ") || undefined
-              }
-              className="min-w-0 flex-1 bg-transparent py-1 text-base caret-gold outline-none"
-            />
-          </form>
-          {preview && <PreviewNote condition="If you press Enter:" preview={preview} />}
-        </>
-      )}
+            {preview && <PreviewNote condition="If you save this:" preview={preview} />}
+          </TextEditor>
+        ) : (
+          <>
+            <form
+              className="flex items-baseline gap-[1ch]"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setRecalled({ offset: 0, entries });
+                onSubmit(input);
+              }}
+            >
+              <label htmlFor="terminal-input" className="shrink-0">
+                <Prompt location={location} />
+                <span className="sr-only">Type a command</span>
+              </label>
+              {/* 16px keeps iOS from zooming in on focus. */}
+              <input
+                id="terminal-input"
+                ref={inputRef as RefObject<HTMLInputElement | null>}
+                value={input}
+                onChange={(event) => onInputChange(event.target.value)}
+                onKeyDown={recallCommand}
+                autoCapitalize="off"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                aria-describedby={
+                  [notice && "terminal-notice", preview && "command-preview"]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                className="min-w-0 flex-1 bg-transparent py-1 text-base caret-gold outline-none"
+              />
+            </form>
+            {preview && <PreviewNote condition="If you press Enter:" preview={preview} />}
+          </>
+        )}
+      </div>
     </div>
   );
 }

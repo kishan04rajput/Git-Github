@@ -9,7 +9,7 @@ import {
   type TerminalSession,
 } from "@/session/terminal-session";
 import { suggestCommands } from "@/session/suggest-commands";
-import { focusOnDesktop, useTypist } from "@/session/use-typist";
+import { revealPrompt, useTypist } from "@/session/use-typist";
 import { createLocalView } from "@/timeline/graph-view";
 import { Timeline } from "@/timeline/timeline";
 
@@ -47,22 +47,16 @@ function submitToDemo(session: TerminalSession, input: string): TerminalSession 
 export function Hero() {
   const [session, submit] = useReducer(submitToDemo, null, createOpeningSession);
   const inputRef = useRef<HTMLInputElement>(null);
-  const { input, isTyping, changeInput, insertWord, typeCommands, stopTyping } = useTypist(submit);
+  const { input, isTyping, changeInput, insertWord, typeCommandsLater, stopTyping } =
+    useTypist(submit);
   const { repository } = session;
   const view = useMemo(() => createLocalView(repository), [repository]);
   const lastEntry = session.entries.at(-1);
 
   useEffect(() => {
-    const timer = setTimeout(() => typeCommands(OPENING_COMMANDS), OPENING_DELAY);
-    const cancelOpening = () => clearTimeout(timer);
-    // Touching the prompt before the opening starts means the person wants to drive.
-    const prompt = inputRef.current;
-    prompt?.addEventListener("focus", cancelOpening, { once: true });
-    return () => {
-      cancelOpening();
-      prompt?.removeEventListener("focus", cancelOpening);
-    };
-  }, [typeCommands]);
+    typeCommandsLater(OPENING_COMMANDS, OPENING_DELAY);
+    return stopTyping;
+  }, [stopTyping, typeCommandsLater]);
 
   const run = useCallback(
     (command: string) => {
@@ -90,7 +84,7 @@ export function Hero() {
         name="Demo timeline"
         onSelectCommit={(commitId) => {
           insertWord(commitId);
-          focusOnDesktop(inputRef.current);
+          revealPrompt(inputRef.current);
         }}
         className="h-[44dvh] min-h-[330px] border-y border-line"
       />

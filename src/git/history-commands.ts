@@ -1,6 +1,12 @@
 import {
+  getEditedPaths,
+  isNamedBy,
+  isValidName,
   parseArguments,
+  refuseArguments,
+  refuseExtraNames,
   requireCleanTrackedFiles,
+  requireNoOverwrittenFiles,
   requireNoPendingOperation,
   requireValidName,
   succeed,
@@ -32,6 +38,7 @@ import {
   replaceHeadCommit,
   requireHeadCommitId,
   requireRevision,
+  resolveRevision,
   sortByAge,
 } from "./repository";
 import {
@@ -50,13 +57,19 @@ export const showLog: Command = (repository, commandArguments) => {
   const { flags, positionals } = parseArguments(commandArguments, {
     flags: ["--oneline", "--all", "--graph"],
   });
-  const startIds = flags.has("--all")
-    ? [requireHeadCommitId(repository), ...Object.values(repository.branches)]
-    : [
-        positionals[0]
-          ? requireRevision(repository, positionals[0])
-          : requireHeadCommitId(repository),
-      ];
+  refuseExtraNames(positionals, 1);
+  const headCommitId = requireHeadCommitId(repository);
+  const startIds = [
+    positionals[0] ? requireRevision(repository, positionals[0]) : headCommitId,
+    ...(flags.has("--all")
+      ? [
+          headCommitId,
+          ...Object.values(repository.branches),
+          ...Object.values(repository.remoteTracking),
+          ...Object.values(repository.tags),
+        ]
+      : []),
+  ];
   const reachableIds = new Set(
     startIds.flatMap((commitId) => [...getAncestors(repository.commits, commitId)]),
   );
@@ -70,7 +83,13 @@ export const showLog: Command = (repository, commandArguments) => {
         ? [`${commitId}${names} ${getSubject(message)}`]
         : [`commit ${commitId}${names}`, ...message.split("\n").map((line) => `    ${line}`), ""];
     });
-  return succeed(repository, lines.join("\n").trimEnd());
+  return {
+    ...succeed(repository),
+    output: [
+      ...toOutput(lines.join("\n").trimEnd()),
+      ...toOutput(flags.has("--graph") ? "The timeline on this page is your graph." : "", "hint"),
+    ],
+  };
 };
 
 function describeNames(repository: Repository, commitId: string): string {
@@ -91,13 +110,15 @@ function describeNames(repository: Repository, commitId: string): string {
   return names.length > 0 ? ` (${names.join(", ")})` : "";
 }
 
-export const showReflog: Command = (repository) =>
-  succeed(
+export const showReflog: Command = (repository, commandArguments) => {
+  refuseArguments(commandArguments);
+  return succeed(
     repository,
     repository.reflog
       .map(({ commitId, description }, position) => `${commitId} HEAD@{${position}}: ${description}`)
       .join("\n"),
   );
+};
 
 /* --------------------------------------------------------------- branches */
 
@@ -109,9 +130,20 @@ export const manageBranches: Command = (repository, commandArguments) => {
 
   if (flags.has("--delete") || flags.has("--force-delete")) {
     if (positionals.length === 0) throw new CommandError("fatal: branch name required");
-    return deleteBranch(repository, positionals[0], flags.has("--force-delete"));
+    let result = succeed(repository);
+    for (const name of positionals) {
+      const deletion = deleteBranch(result.repository, name, flags.has("--force-delete"));
+      result = { ...deletion, output: [...result.output, ...deletion.output] };
+    }
+    return result;
   }
+  refuseExtraNames(positionals, 2);
   if (positionals.length > 0) {
+    if (flags.has("--all")) {
+      throw new CommandError(
+        "fatal: the -a, and -r, options to 'git branch' do not take a branch name.",
+      );
+    }
     const [name, startPoint] = positionals;
     return succeed(createBranch(repository, name, startPoint));
   }
@@ -128,14 +160,21 @@ export const manageBranches: Command = (repository, commandArguments) => {
 };
 
 function createBranch(repository: Repository, name: string, startPoint?: string): Repository {
-  requireValidName(name, "branch");
+  requireValidName(name, "branch", Object.keys(repository.branches));
   if (name in repository.branches) {
     throw new CommandError(`fatal: a branch named '${name}' already exists`);
   }
   const commitId = startPoint
     ? requireRevision(repository, startPoint)
     : requireHeadCommitId(repository);
-  return { ...repository, branches: { ...repository.branches, [name]: commitId } };
+  return {
+    ...repository,
+    branches: { ...repository.branches, [name]: commitId },
+    upstreamBranches:
+      startPoint === `origin/${name}`
+        ? [...repository.upstreamBranches, name]
+        : repository.upstreamBranches,
+  };
 }
 
 function deleteBranch(repository: Repository, name: string, isForced: boolean): CommandResult {
@@ -147,7 +186,32 @@ function deleteBranch(repository: Repository, name: string, isForced: boolean): 
       "Switch to another branch first.",
     );
   }
-  if (!isForced && !isAncestor(repository.commits, commitId, requireHeadCommitId(repository))) {
+  const { commits, pendingOperation, remoteTracking, upstreamBranches } = repository;
+  const originalHead = pendingOperation?.originalHead;
+  if (originalHead?.kind === "branch" && originalHead.name === name) {
+    throw new CommandError(
+      `error: cannot delete branch '${name}' while it is being rebased`,
+      "Finish with git rebase --continue, or back out with git rebase --abort.",
+    );
+  }
+
+  const trackingName = `origin/${name}`;
+  const isMerged = isAncestor(commits, commitId, requireHeadCommitId(repository));
+  // A branch that was pushed has to be on GitHub. Only the others have to be merged into HEAD.
+  const isPushed = upstreamBranches.includes(name)
+    ? isAncestor(commits, commitId, remoteTracking[trackingName])
+    : null;
+  if (!isForced && isMerged && isPushed === false) {
+    throw new CommandError(
+      [
+        `warning: not deleting branch '${name}' that is not yet merged to`,
+        `         'refs/remotes/${trackingName}', even though it is merged to HEAD`,
+        `error: the branch '${name}' is not fully merged`,
+      ].join("\n"),
+      `Its commits are safe here, but GitHub doesn't have all of them. Push the branch first, or use git branch -D ${name}.`,
+    );
+  }
+  if (!isForced && !isMerged && !isPushed) {
     throw new CommandError(
       `error: the branch '${name}' is not fully merged`,
       `Deleting it would drop commits into the void. If you mean it, use git branch -D ${name}.`,
@@ -159,9 +223,17 @@ function deleteBranch(repository: Repository, name: string, isForced: boolean): 
     {
       ...repository,
       branches,
-      upstreamBranches: repository.upstreamBranches.filter((branch) => branch !== name),
+      upstreamBranches: upstreamBranches.filter((branch) => branch !== name),
     },
-    `Deleted branch ${name} (was ${commitId}).`,
+    [
+      ...(isForced || isMerged
+        ? []
+        : [
+            `warning: deleting branch '${name}' that has been merged to`,
+            `         'refs/remotes/${trackingName}', but not yet merged to HEAD`,
+          ]),
+      `Deleted branch ${name} (was ${commitId}).`,
+    ].join("\n"),
   );
 }
 
@@ -170,8 +242,9 @@ export const manageTags: Command = (repository, commandArguments) => {
   if (positionals.length === 0) {
     return succeed(repository, Object.keys(repository.tags).sort().join("\n"));
   }
+  refuseExtraNames(positionals, 2);
   const [name, revision] = positionals;
-  requireValidName(name, "tag");
+  requireValidName(name, "tag", Object.keys(repository.tags));
   if (name in repository.tags) throw new CommandError(`fatal: tag '${name}' already exists`);
   const commitId = revision
     ? requireRevision(repository, revision)
@@ -186,6 +259,7 @@ export const switchBranch: Command = (repository, commandArguments) => {
     valueFlags: ["--create"],
     aliases: { "-c": "--create", "-d": "--detach" },
   });
+  refuseExtraNames(positionals, 1);
 
   if (values["--create"]) {
     const name = values["--create"];
@@ -199,35 +273,49 @@ export const switchBranch: Command = (repository, commandArguments) => {
   }
   if (!positionals[0]) throw new CommandError("fatal: missing branch or commit argument");
 
-  const name = positionals[0] === "-" ? repository.previousBranch : positionals[0];
-  if (name && name in repository.branches) {
+  const name = positionals[0] === "-" ? repository.previousPlace : positionals[0];
+  if (!name) {
+    throw new CommandError("fatal: invalid reference: -", "There is nowhere to go back to yet.");
+  }
+  if (name in repository.branches) {
     return switchTo(repository, { kind: "branch", name });
   }
-  if (name && `origin/${name}` in repository.remoteTracking) {
-    const trackingRepository = createBranch(repository, name, `origin/${name}`);
+  if (`origin/${name}` in repository.remoteTracking) {
     return switchTo(
-      { ...trackingRepository, upstreamBranches: [...repository.upstreamBranches, name] },
+      createBranch(repository, name, `origin/${name}`),
       { kind: "branch", name },
       true,
     );
   }
-  if (name && /^[0-9a-f]{4,}$|^HEAD/.test(name)) {
+  const kind = describeRevisionKind(repository, name);
+  if (kind) {
     throw new CommandError(
-      `fatal: a branch is expected, got commit '${name}'`,
-      `To visit a commit without a branch, use git switch --detach ${name}.`,
+      `fatal: a branch is expected, got ${kind} '${name}'`,
+      `To visit it without a branch, use git switch --detach ${name}.`,
     );
   }
   throw new CommandError(
-    `fatal: invalid reference: ${positionals[0]}`,
-    `To create that branch, use git switch -c ${positionals[0]}.`,
+    `fatal: invalid reference: ${name}`,
+    isValidName(name)
+      ? `To create that branch, use git switch -c ${name}.`
+      : "Use git branch to see the branches you have.",
   );
 };
 
+/** What a name stands for that isn't a local branch. */
+function describeRevisionKind(repository: Repository, name: string): string | null {
+  if (name in repository.tags) return "tag";
+  if (name in repository.remoteTracking) return "remote branch";
+  return resolveRevision(repository, name) ? "commit" : null;
+}
+
 export const checkOut: Command = (repository, commandArguments) => {
   const { values, positionals } = parseArguments(commandArguments, { valueFlags: ["-b"] });
+  refuseExtraNames(positionals, 1);
   if (values["-b"]) return switchBranch(repository, ["-c", values["-b"], ...positionals]);
 
-  const target = positionals[0];
+  const target =
+    positionals[0] === "-" ? (repository.previousPlace ?? positionals[0]) : positionals[0];
   if (!target) throw new CommandError("fatal: name a branch or commit to check out");
   const isBranch =
     target === "-" ||
@@ -276,7 +364,7 @@ function switchTo(repository: Repository, target: Head, isNewBranch = false): Co
   const switchedRepository: Repository = {
     ...repository,
     head: target,
-    previousBranch: currentBranch ?? repository.previousBranch,
+    previousPlace: origin,
     index: carryEdits(repository.index),
     workingTree: carryEdits(repository.workingTree),
     reflog: [
@@ -311,6 +399,7 @@ export const merge: Command = (repository, commandArguments) => {
   if (flags.has("--abort")) return abortPendingOperation(repository, "merge");
   if (flags.has("--continue")) return continueOperationOfKind(repository, "merge");
   requireNoPendingOperation(repository);
+  refuseExtraNames(positionals, 1);
   if (!positionals[0]) {
     throw new CommandError("fatal: name the branch you want to merge into this one");
   }
@@ -326,7 +415,6 @@ export function mergeRevision(
   revision: string,
   options: { allowsFastForward: boolean; requiresFastForward?: boolean; message?: string },
 ): CommandResult {
-  requireCleanTrackedFiles(repository, "merge");
   const headCommitId = requireHeadCommitId(repository);
   const incomingId = requireRevision(repository, revision);
   const { commits } = repository;
@@ -334,6 +422,7 @@ export function mergeRevision(
   if (isAncestor(commits, incomingId, headCommitId)) {
     return succeed(repository, "Already up to date.");
   }
+  requireCleanTrackedFiles(repository, "merge");
 
   const incomingTree = commits[incomingId].tree;
   const canFastForward = isAncestor(commits, headCommitId, incomingId);
@@ -341,6 +430,7 @@ export function mergeRevision(
     throw new CommandError("fatal: Not possible to fast-forward, aborting.");
   }
   if (options.allowsFastForward && canFastForward) {
+    requireNoOverwrittenFiles(repository, incomingTree, "merge");
     return succeed(
       moveHead(
         checkOutTree(repository, incomingTree),
@@ -354,15 +444,22 @@ export function mergeRevision(
 
   const currentBranch = getCurrentBranch(repository);
   const message =
-    options.message ??
+    options.message?.trim() ||
     `Merge branch '${revision}'${currentBranch && currentBranch !== "main" ? ` into ${currentBranch}` : ""}`;
   const mergeBaseId = findMergeBase(commits, headCommitId, incomingId);
+  if (!mergeBaseId) {
+    throw new CommandError(
+      "fatal: refusing to merge unrelated histories",
+      "These two don't share a single commit, so Git can't tell what each side changed.",
+    );
+  }
   const { tree, conflictedPaths } = mergeTrees(
-    mergeBaseId ? commits[mergeBaseId].tree : {},
+    commits[mergeBaseId].tree,
     getHeadTree(repository),
     incomingTree,
     { ours: "HEAD", theirs: revision },
   );
+  requireNoOverwrittenFiles(repository, tree, "merge");
 
   if (conflictedPaths.length > 0) {
     return stopForConflict(checkOutTree(repository, tree), {
@@ -384,7 +481,7 @@ export function mergeRevision(
   });
   return succeed(
     moveHead(checkOutTree(mergedRepository, tree), commitId, `merge ${revision}: Merge made`),
-    `Merge made by the 'ort' strategy.\n[${currentBranch ?? "detached HEAD"} ${commitId}] ${message}`,
+    `Merge made by the 'ort' strategy.\n[${currentBranch ?? "detached HEAD"} ${commitId}] ${getSubject(message)}`,
     "success",
   );
 }
@@ -398,6 +495,7 @@ export const rebase: Command = (repository, commandArguments) => {
   });
   if (flags.has("--abort")) return abortPendingOperation(repository, "rebase");
   if (flags.has("--continue")) return continueOperationOfKind(repository, "rebase");
+  refuseExtraNames(positionals, 1);
   if (flags.has("--interactive")) return openTodoList(repository, positionals[0]);
   if (!positionals[0]) throw new CommandError("fatal: name the branch to rebase onto");
   return rebaseOnto(repository, positionals[0]);
@@ -411,12 +509,24 @@ export function rebaseOnto(repository: Repository, revision: string): CommandRes
   const targetId = requireRevision(repository, revision);
   const currentBranch = getCurrentBranch(repository);
 
-  if (isAncestor(commits, targetId, headCommitId)) {
+  // A rebase leaves one straight line, so a merge on the way is something to do.
+  const isStraight = getCommitsMissingFrom(commits, targetId, headCommitId).every(
+    (commitId) => commits[commitId].parents.length < 2,
+  );
+  if (isStraight && isAncestor(commits, targetId, headCommitId)) {
     return succeed(repository, `Current branch ${currentBranch ?? "HEAD"} is up to date.`);
   }
 
   const commitIdsToReplay = getCommitsToReplay(repository, targetId, headCommitId);
+  requireUnblockedRebase(repository, [targetId, ...commitIdsToReplay]);
   return startRebase(repository, { targetId, revision, steps: commitIdsToReplay.map(toPick) });
+}
+
+/** Looks ahead, because a rebase can't stop between two messages that it asks for. */
+function requireUnblockedRebase(repository: Repository, commitIds: string[]): void {
+  for (const commitId of commitIds) {
+    requireNoOverwrittenFiles(repository, repository.commits[commitId].tree, "checkout");
+  }
 }
 
 /** Rebases move HEAD to the new base first, and their branch only once they are done. */
@@ -424,17 +534,25 @@ function startRebase(
   repository: Repository,
   { targetId, revision, steps }: { targetId: string; revision: string; steps: ReplayStep[] },
 ): CommandResult {
+  // Commits at the start of the list that stay as they are don't need a copy.
+  let startId = targetId;
+  let keptCount = 0;
+  for (const { action, commitId } of steps) {
+    if (action !== "pick" || repository.commits[commitId].parents[0] !== startId) break;
+    startId = commitId;
+    keptCount += 1;
+  }
   const startedRepository = moveHead(
     {
-      ...checkOutTree(repository, repository.commits[targetId].tree),
-      head: { kind: "detached", commitId: targetId },
+      ...checkOutTree(repository, repository.commits[startId].tree),
+      head: { kind: "detached", commitId: startId },
     },
-    targetId,
+    startId,
     `rebase (start): checkout ${revision}`,
   );
   return replaySteps(startedRepository, {
     kind: "rebase",
-    steps,
+    steps: steps.slice(keptCount),
     originalHead: repository.head,
     originalCommitId: requireHeadCommitId(repository),
     foldedMessage: null,
@@ -451,14 +569,12 @@ function openTodoList(repository: Repository, revision: string | undefined): Com
   }
   requireNoPendingOperation(repository);
   requireCleanTrackedFiles(repository, "rebase");
-  const commitIds = getCommitsToReplay(
-    repository,
-    requireRevision(repository, revision),
-    requireHeadCommitId(repository),
-  );
+  const targetId = requireRevision(repository, revision);
+  const commitIds = getCommitsToReplay(repository, targetId, requireHeadCommitId(repository));
   if (commitIds.length === 0) {
     return succeed(repository, `There are no commits after ${revision}, so there is nothing to list.`);
   }
+  requireUnblockedRebase(repository, [targetId, ...commitIds]);
   return succeed(
     {
       ...repository,
@@ -490,18 +606,10 @@ export function saveEditor(repository: Repository, editor: OpenEditor, text: str
       output: toOutput("error: nothing to do", "error"),
     };
   }
-  // Commits at the start of the list that stay as they are don't need a copy.
-  let targetId = requireRevision(repository, editor.revision);
-  let keptCount = 0;
-  for (const { action, commitId } of steps) {
-    if (action !== "pick" || repository.commits[commitId].parents[0] !== targetId) break;
-    targetId = commitId;
-    keptCount += 1;
-  }
   return startRebase(closedRepository, {
-    targetId,
+    targetId: requireRevision(repository, editor.revision),
     revision: editor.revision,
-    steps: steps.slice(keptCount),
+    steps,
   });
 }
 
@@ -597,6 +705,7 @@ function replaySteps(repository: Repository, plan: ReplayPlan): CommandResult {
     ours: "HEAD",
     theirs: `${step.commitId} (${getSubject(source.message)})`,
   });
+  requireNoOverwrittenFiles(repository, tree, "merge");
   const foldedMessage = plan.foldedMessage ?? commits[headCommitId].message;
   const message = {
     pick: plan.kind === "revert" ? `Revert "${getSubject(source.message)}"` : source.message,
@@ -616,7 +725,10 @@ function replaySteps(repository: Repository, plan: ReplayPlan): CommandResult {
       originalCommitId: plan.originalCommitId,
     });
   }
-  if (!foldsIntoPrevious(step) && getChangedPaths(repository.index, tree).length === 0) {
+  // A rebase drops what has become empty, but keeps what was empty from the start.
+  const wasEmpty = plan.kind === "rebase" && getChangedPaths(parentTree, source.tree).length === 0;
+  const isEmpty = getChangedPaths(repository.index, tree).length === 0;
+  if (isEmpty && !wasEmpty && !foldsIntoPrevious(step)) {
     if (plan.kind === "rebase") return replaySteps(repository, { ...plan, steps: laterSteps });
     throw new CommandError(
       `Nothing to do: the change from ${step.commitId} is ${plan.kind === "revert" ? "already gone" : "already here"}.`,
@@ -778,6 +890,13 @@ export function continuePendingOperation(
       `Write the version you want, then git add ${unresolvedPaths[0]}.`,
     );
   }
+  // A merge leaves them in place, but the next commits would be written over them.
+  if (operation.kind !== "merge" && getEditedPaths(repository).length > 0) {
+    throw new CommandError(
+      "You must edit all merge conflicts and then\nmark them as resolved using git add",
+      `You edited ${getEditedPaths(repository).join(", ")} after staging it. Stage it again, or go back with git restore.`,
+    );
+  }
 
   const message = customMessage?.trim() || operation.message;
   const settledRepository: Repository = { ...repository, pendingOperation: null };
@@ -791,18 +910,25 @@ export function continuePendingOperation(
       bornOn: getCurrentBranch(repository) ?? "HEAD",
     });
     return succeed(
-      moveHead(mergedRepository, commitId, `commit (merge): ${message}`),
-      `[${getCurrentBranch(repository) ?? "detached HEAD"} ${commitId}] ${message}`,
+      moveHead(mergedRepository, commitId, `commit (merge): ${getSubject(message)}`),
+      `[${getCurrentBranch(repository) ?? "detached HEAD"} ${commitId}] ${getSubject(message)}`,
       "success",
     );
   }
 
   const plan = resumePlan(operation.kind, operation);
   const [step, ...laterSteps] = plan.steps;
+  if (plan.kind === "rebase") {
+    requireUnblockedRebase(repository, laterSteps.map(({ commitId }) => commitId));
+  }
   const hasChanges = getChangedPaths(getHeadTree(repository), tree).length > 0;
   return hasChanges || foldsIntoPrevious(step)
     ? commitStep(checkOutTree(settledRepository, tree), plan, message)
-    : replaySteps(settledRepository, { ...plan, steps: laterSteps });
+    : replaySteps(settledRepository, {
+        ...plan,
+        steps: laterSteps,
+        createdLines: [`Nothing is left of ${step.commitId}, so it gets no new commit.`],
+      });
 }
 
 function abortPendingOperation(
@@ -831,31 +957,83 @@ export const reset: Command = (repository, commandArguments) => {
   const { flags, positionals } = parseArguments(commandArguments, {
     flags: ["--soft", "--mixed", "--hard"],
   });
-  const targetId = requireRevision(repository, positionals[0] ?? "HEAD");
+  const [firstName = "HEAD", ...laterNames] = positionals;
+  const startsWithRevision =
+    firstName === "HEAD" || resolveRevision(repository, firstName) !== null;
+  const fileNames = startsWithRevision ? laterNames : positionals;
+  if (fileNames.length > 0) {
+    return resetFiles(repository, startsWithRevision ? firstName : "HEAD", fileNames, flags);
+  }
+  // Before the first commit, the only thing to undo is git add.
+  const mode = [...flags].at(-1) ?? "--mixed";
+  if (firstName === "HEAD" && mode === "--mixed" && !getHeadCommitId(repository)) {
+    return resetFiles(repository, "HEAD", ["."], flags);
+  }
+  const targetId =
+    firstName === "HEAD" ? requireHeadCommitId(repository) : requireRevision(repository, firstName);
   const target = repository.commits[targetId];
   // A merge can be reset away; a half-finished replay has to be aborted instead.
-  if (flags.has("--soft") || repository.pendingOperation?.kind === "rebase") {
+  if (mode === "--soft" || repository.pendingOperation?.kind === "rebase") {
     requireNoPendingOperation(repository);
   }
 
   const movedRepository = moveHead(
     { ...repository, pendingOperation: null },
     targetId,
-    `reset: moving to ${positionals[0] ?? "HEAD"}`,
+    `reset: moving to ${firstName}`,
   );
-  if (flags.has("--hard")) {
+  if (mode === "--hard") {
     return succeed(
       checkOutTree(movedRepository, target.tree),
       `HEAD is now at ${targetId} ${getSubject(target.message)}`,
     );
   }
-  if (flags.has("--soft")) return succeed(movedRepository);
-
-  const unstagedPaths = getChangedPaths(target.tree, repository.workingTree);
-  return succeed(
-    { ...movedRepository, index: target.tree },
-    unstagedPaths.length > 0
-      ? ["Unstaged changes after reset:", ...unstagedPaths].join("\n")
-      : "",
-  );
+  if (mode === "--soft") return succeed(movedRepository);
+  return listEditsAfterReset({ ...movedRepository, index: target.tree });
 };
+
+/** With names of files, reset is the opposite of `git add`: no branch moves. */
+function resetFiles(
+  repository: Repository,
+  revision: string,
+  fileNames: string[],
+  flags: Set<string>,
+): CommandResult {
+  const tree =
+    revision === "HEAD"
+      ? getHeadTree(repository)
+      : repository.commits[requireRevision(repository, revision)].tree;
+  const knownPaths = Object.keys({ ...tree, ...repository.index, ...repository.workingTree });
+  const unknownName = fileNames.find(
+    (name) => name !== "." && !knownPaths.some((path) => isNamedBy(path, name)),
+  );
+  if (unknownName !== undefined) {
+    throw new CommandError(
+      `fatal: ambiguous argument '${unknownName}': unknown revision or path not in the working tree.`,
+      "Use a branch name, a hash from the timeline, something like HEAD~1, or the name of a file.",
+    );
+  }
+  const refusedMode = ["soft", "hard"].find((mode) => flags.has(`--${mode}`));
+  if (refusedMode) {
+    throw new CommandError(
+      `fatal: Cannot do ${refusedMode} reset with paths.`,
+      "Leave the file out to move the branch, or leave the option out to unstage the file.",
+    );
+  }
+
+  const index: Record<string, string> = { ...repository.index };
+  for (const path of knownPaths) {
+    if (!fileNames.some((name) => isNamedBy(path, name))) continue;
+    if (path in tree) index[path] = tree[path];
+    else delete index[path];
+  }
+  return listEditsAfterReset({ ...repository, index });
+}
+
+function listEditsAfterReset(repository: Repository): CommandResult {
+  const editedPaths = getEditedPaths(repository);
+  return succeed(
+    repository,
+    editedPaths.length > 0 ? ["Unstaged changes after reset:", ...editedPaths].join("\n") : "",
+  );
+}

@@ -16,7 +16,7 @@ import {
 } from "@/session/challenge-session";
 import { describeDifferences } from "@/session/compare-repositories";
 import { describeLocation } from "@/session/terminal-session";
-import { focusOnDesktop, useTypist } from "@/session/use-typist";
+import { focusOnDesktop, revealPrompt, useTypist } from "@/session/use-typist";
 import { RichText } from "./rich-text";
 import { Stage } from "./stage";
 import { Terminal, type TerminalInput } from "./terminal";
@@ -37,7 +37,7 @@ export function ChallengePlayer({ slug }: { slug: string }) {
 
   const submit = useCallback((input: string) => dispatch({ type: "submit", input }), []);
   const { repository, entries } = session.terminal;
-  const { input, isTyping, changeInput, insertWord, typeCommands } = useTypist(
+  const { input, isTyping, changeInput, insertWord, typeCommands, stopTyping } = useTypist(
     submit,
     repository.editor,
   );
@@ -48,7 +48,7 @@ export function ChallengePlayer({ slug }: { slug: string }) {
   // Buttons disappear when the goal is reached, so focus goes back to the prompt.
   useEffect(() => focusOnDesktop(inputRef.current), [solvedIn, attempt]);
   useEffect(() => {
-    if (solvedIn !== null) resultRef.current?.scrollIntoView({ block: "nearest" });
+    if (solvedIn !== null) resultRef.current?.scrollIntoView({ block: "end" });
   }, [solvedIn]);
   useEffect(() => {
     if (solvedIn !== null && !isAnswerShown) saveChallengeResult(challenge.slug, solvedIn);
@@ -68,7 +68,7 @@ export function ChallengePlayer({ slug }: { slug: string }) {
         goal={goal}
         onSelectCommit={(commitId) => {
           insertWord(commitId);
-          focusOnDesktop(inputRef.current);
+          revealPrompt(inputRef.current);
         }}
         className="sticky top-0 z-20 h-[58dvh] border-y border-line bg-field lg:static lg:h-auto"
       />
@@ -138,7 +138,7 @@ export function ChallengePlayer({ slug }: { slug: string }) {
               ) : (
                 <NextChallengeLink challenge={challenge} />
               )}
-              {entries.length > 0 && (
+              {session.terminal.commandCount > 0 && (
                 <button
                   type="button"
                   className="button border-transparent"
@@ -158,6 +158,7 @@ export function ChallengePlayer({ slug }: { slug: string }) {
           inputRef={inputRef}
           onInputChange={changeInput}
           onSubmit={(submittedInput) => {
+            stopTyping();
             if (repository.editor || submittedInput.trim() !== "") submit(submittedInput);
             if (!repository.editor) changeInput("");
           }}

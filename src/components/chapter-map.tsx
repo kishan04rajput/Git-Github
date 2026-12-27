@@ -80,7 +80,7 @@ function ChapterRow({ chapter, isCompleted }: { chapter: Chapter; isCompleted: b
         </span>
         <span className="flex flex-wrap gap-x-[1.5ch] font-mono text-[0.9375rem] leading-relaxed text-ink-muted">
           {chapter.commands.map((command, position) => (
-            <span key={command} className="whitespace-nowrap">
+            <span key={command} className="sm:whitespace-nowrap">
               {command}
               {position < chapter.commands.length - 1 && ","}
             </span>

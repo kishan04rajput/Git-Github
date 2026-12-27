@@ -22,6 +22,17 @@
     color-scheme: dark;
   }
 
+  /* On small screens the timeline stays at the top, so nothing may scroll into view behind it. */
+  @media (width < 64rem) {
+    html:has(main > .sticky) {
+      scroll-padding-top: 42dvh;
+    }
+
+    html:has(main > .sticky.h-\[58dvh\]) {
+      scroll-padding-top: 58dvh;
+    }
+  }
+
   :focus-visible {
     outline: 2px solid var(--color-gold);
     outline-offset: 3px;
