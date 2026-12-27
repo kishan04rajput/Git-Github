@@ -1,10 +1,11 @@
-import type { Repository } from "@/git/types";
+import type { OutputLine, Repository } from "@/git/types";
 
 /** What a step can look at to decide whether its task is done. */
 export interface StepContext {
   repository: Repository;
   lastCommand: string;
   lastCommandSucceeded: boolean;
+  entries: { output: OutputLine[] }[];
 }
 
 /** Text fields may contain `inline code` in backticks. */

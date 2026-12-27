@@ -15,7 +15,7 @@ export function createRepository(
     branches: {},
     tags: {},
     head: { kind: "branch", name: "main" },
-    previousBranch: null,
+    previousPlace: null,
     workingTree: {},
     index: {},
     reflog: [],
@@ -73,10 +73,10 @@ export function getUnresolvedPaths(repository: Repository): string[] {
   );
 }
 
-/** The commit itself plus everything reachable through its parents. */
-export function getAncestors(commits: CommitStore, startId: string): Set<string> {
+/** The commit itself plus everything reachable through its parents. Nothing for a missing branch. */
+export function getAncestors(commits: CommitStore, startId: string | undefined): Set<string> {
   const visited = new Set<string>();
-  const queue = [startId];
+  const queue = startId ? [startId] : [];
   while (queue.length > 0) {
     const commitId = queue.pop()!;
     if (visited.has(commitId)) continue;
@@ -89,7 +89,7 @@ export function getAncestors(commits: CommitStore, startId: string): Set<string>
 export function isAncestor(
   commits: CommitStore,
   possibleAncestorId: string,
-  commitId: string,
+  commitId: string | undefined,
 ): boolean {
   return getAncestors(commits, commitId).has(possibleAncestorId);
 }

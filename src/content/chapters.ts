@@ -12,7 +12,7 @@ import {
 import { runCommand } from "@/git/run-command";
 import type { Commit, Repository } from "@/git/types";
 import { findCommitId, prepareRepository, typeInteractiveRebase } from "./prepare-repository";
-import type { Chapter } from "./types";
+import type { Chapter, StepContext } from "./types";
 
 const REMOTE_URL = "https://github.com/you/gitTimeline.git";
 const ORIGINAL_URL = "https://github.com/neighbor/gitTimeline.git";
@@ -34,6 +34,12 @@ function countCommitsOn(repository: Repository, branch: string): number {
 function hasCommitOn(repository: Repository, branch: string, message: string): boolean {
   const { commits, branches } = repository;
   return [...getAncestors(commits, branches[branch])].some((id) => commits[id].message === message);
+}
+
+/** A push can also fail for other reasons, like a typo in the name of the branch. */
+function wasPushRejected({ lastCommandSucceeded, entries }: StepContext): boolean {
+  const output = entries.at(-1)?.output ?? [];
+  return !lastCommandSucceeded && output.some(({ text }) => text.includes("[rejected]"));
 }
 
 /** A clone of a fork. The original has moved on since the day it was forked. */
@@ -384,6 +390,7 @@ export const CHAPTERS: Chapter[] = [
         getSolution: () => ["git switch main", 'git commit -m "Ask for a name"'],
         isComplete: ({ repository }) =>
           isOnBranch(repository, "main") &&
+          "make-tea" in repository.branches &&
           !isAncestor(
             repository.commits,
             repository.branches.main,
@@ -523,6 +530,7 @@ export const CHAPTERS: Chapter[] = [
         getSolution: () => ['git commit -m "Stay quiet"'],
         isComplete: ({ repository }) =>
           repository.head.kind === "detached" &&
+          "main" in repository.branches &&
           !isAncestor(
             repository.commits,
             repository.head.commitId,
@@ -855,8 +863,9 @@ export const CHAPTERS: Chapter[] = [
             content: "Holly and pine.",
           }),
         getSolution: () => ['git commit -m "Open the door"', "git push"],
-        isComplete: ({ lastCommand, lastCommandSucceeded }) =>
-          /^git push\b/.test(lastCommand) && !lastCommandSucceeded,
+        isComplete: (context) =>
+          wasPushRejected(context) &&
+          !(context.repository.branches.main in (context.repository.remote?.commits ?? {})),
         outcome:
           "Rejected, and that's a good thing. GitHub has a commit you haven't seen, and accepting yours would have erased it.",
       },
@@ -1034,8 +1043,8 @@ export const CHAPTERS: Chapter[] = [
             content: "Purring.",
           }),
         getSolution: () => ["git reset --hard HEAD~1", "git push --force-with-lease"],
-        isComplete: ({ lastCommand, lastCommandSucceeded }) =>
-          /^git push\b.*--force-with-lease/.test(lastCommand) && !lastCommandSucceeded,
+        isComplete: (context) =>
+          wasPushRejected(context) && context.lastCommand.includes("--force-with-lease"),
         outcome:
           "Rejected, because GitHub has moved since you last looked. A plain `--force` would have erased your teammate's commit without a word.",
       },

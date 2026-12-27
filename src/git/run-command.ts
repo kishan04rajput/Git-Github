@@ -1,4 +1,4 @@
-import { succeed, toOutput, type Command } from "./command-helpers";
+import { fail, succeed, toPath, type Command } from "./command-helpers";
 import {
   commitChanges,
   initialize,
@@ -56,29 +56,35 @@ const GIT_COMMANDS = new Map<string, Command>([
 const HELP_TEXT = [
   `git ${[...GIT_COMMANDS.keys()].join(", ")}`,
   "gh pr create, gh pr list, gh pr merge",
-  'echo "text" > file, echo "text" >> file, cat file, ls, clear',
+  'echo "text" > file, echo "text" >> file, touch file, cat file, ls, clear',
 ].join("\n");
 
 /**
  * Runs one line of terminal input, or saves the text of the open editor.
- * The given repository is never modified.
+ * The given repository is never modified, and it is returned as it is when nothing changed.
  */
 export function runCommand(repository: Repository, input: string): CommandResult {
   try {
-    return repository.editor
+    const result = repository.editor
       ? saveEditor(repository, repository.editor, input)
       : dispatch(repository, input.trim());
+    return isEqual(result.repository, repository) ? { ...result, repository } : result;
   } catch (error) {
-    if (!(error instanceof CommandError)) throw error;
-    return {
-      repository,
-      succeeded: false,
-      output: [
-        ...toOutput(error.message, "error"),
-        ...(error.hint ? toOutput(error.hint, "hint") : []),
-      ],
-    };
+    return fail(repository, error);
   }
+}
+
+function isEqual(first: unknown, second: unknown): boolean {
+  if (first === second) return true;
+  if (typeof first !== "object" || typeof second !== "object" || !first || !second) return false;
+  const firstEntries = Object.entries(first);
+  return (
+    firstEntries.length === Object.keys(second).length &&
+    firstEntries.every(
+      ([key, value]) =>
+        key in second && isEqual(value, (second as Record<string, unknown>)[key]),
+    )
+  );
 }
 
 function dispatch(repository: Repository, input: string): CommandResult {
@@ -142,31 +148,38 @@ function writeFromShell(
     if (words.length === 0) throw new CommandError("usage: touch <file>");
     return succeed(
       words.reduce(
-        (current, path) => writeFile(current, path, current.workingTree[path] ?? ""),
+        (current, name) => writeFile(current, name, current.workingTree[toPath(name)] ?? ""),
         repository,
       ),
     );
   }
 
+  if (/^-[neE]+$/.test(words[0])) {
+    throw new CommandError(`error: '${words[0]}' isn't simulated here`, "Leave it out.");
+  }
   const isRedirect = (word: string) => word === ">" || word === ">>";
   const redirectPosition = words.findIndex(isRedirect);
   if (redirectPosition === -1) return succeed(repository, words.join(" "));
   const redirect = words[redirectPosition];
-  const path = words[redirectPosition + 1];
-  if (!path || isRedirect(path)) {
+  const [name, ...laterWords] = words.slice(redirectPosition + 1);
+  if (!name || isRedirect(name)) {
     throw new CommandError(`parse error: name a file after ${redirect}`);
   }
-  const text = words.slice(0, redirectPosition).join(" ");
-  const existingText = redirect === ">>" ? repository.workingTree[path] : undefined;
-  return succeed(writeFile(repository, path, existingText ? `${existingText}\n${text}` : text));
+  if (laterWords.some(isRedirect)) {
+    throw new CommandError("error: writing to two files at once isn't simulated here");
+  }
+  const text = [...words.slice(0, redirectPosition), ...laterWords].join(" ");
+  const existingText = redirect === ">>" ? repository.workingTree[toPath(name)] : undefined;
+  return succeed(writeFile(repository, name, existingText ? `${existingText}\n${text}` : text));
 }
 
-/** Splits on spaces, keeps quoted text together, and isolates an unquoted `>` or `>>`. */
+/** Splits on spaces, keeps quoted text together, and isolates the `>` or `>>` of an `echo`. */
 export function splitWords(input: string): string[] {
   const words: string[] = [];
   let word = "";
   let hasWord = false;
   let openQuote: string | null = null;
+  let isEscaped = false;
   let previousCharacter = "";
 
   const finishWord = () => {
@@ -177,7 +190,14 @@ export function splitWords(input: string): string[] {
 
   // Phones like to insert curly quotes.
   for (const character of input.replace(/[“”]/g, '"').replace(/[‘’]/g, "'")) {
-    if (openQuote) {
+    if (isEscaped) {
+      // Inside quotes, a backslash only works on a few characters.
+      word += openQuote && !/["\\$`]/.test(character) ? `\\${character}` : character;
+      hasWord = true;
+      isEscaped = false;
+    } else if (character === "\\" && openQuote !== "'") {
+      isEscaped = true;
+    } else if (openQuote) {
       if (character === openQuote) openQuote = null;
       else word += character;
     } else if (character === '"' || character === "'") {
@@ -185,8 +205,14 @@ export function splitWords(input: string): string[] {
       hasWord = true;
     } else if (/\s/.test(character)) {
       finishWord();
-    } else if (character === ">") {
+    } else if (/[&|;<>]/.test(character)) {
       finishWord();
+      if (character !== ">" || words[0] !== "echo") {
+        throw new CommandError(
+          `error: '${character}' isn't simulated here`,
+          "Run one command at a time, and put quotes around text with special characters.",
+        );
+      }
       if (previousCharacter === ">" && words.at(-1) === ">") words.pop();
       words.push(previousCharacter === ">" ? ">>" : ">");
     } else {

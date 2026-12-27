@@ -1,5 +1,9 @@
 import {
+  fail,
   parseArguments,
+  refuseArguments,
+  refuseExtraNames,
+  requireCleanTrackedFiles,
   requireNoPendingOperation,
   succeed,
   toOutput,
@@ -14,6 +18,7 @@ import {
   getSubject,
   isAncestor,
   mergeTrees,
+  resolveRevision,
 } from "./repository";
 import {
   CommandError,
@@ -92,6 +97,7 @@ export const manageRemotes: Command = (repository, commandArguments) => {
   if (action !== "add" || !name || !url) {
     throw new CommandError("usage: git remote add <name> <url>");
   }
+  refuseExtraNames(positionals, 3);
   if (name === "upstream" && repository.original) return connectOriginal(repository, url);
   if (name !== "origin") {
     throw new CommandError(
@@ -124,6 +130,7 @@ export const push: Command = (repository, commandArguments) => {
     flags: ["--set-upstream", "--force", "--force-with-lease"],
     aliases: { "-u": "--set-upstream", "-f": "--force" },
   });
+  refuseExtraNames(positionals, 2);
   const [remoteName, namedBranch] = positionals;
   const remote = requireRemote(repository, remoteName);
   if (remoteName === "upstream") {
@@ -133,9 +140,17 @@ export const push: Command = (repository, commandArguments) => {
     );
   }
 
-  const branch = namedBranch ?? requireBranch(repository);
+  const branch =
+    !namedBranch || namedBranch === "HEAD" ? requireBranch(repository) : namedBranch;
   const localId = repository.branches[branch];
-  if (!localId) throw new CommandError(`error: src refspec ${branch} does not match any`);
+  if (!localId) {
+    throw branch.includes(":") || resolveRevision(repository, branch)
+      ? new CommandError(
+          "Pushing anything but a branch isn't simulated here.",
+          "Name a branch: git push origin main",
+        )
+      : new CommandError(`error: src refspec ${branch} does not match any`);
+  }
 
   const hasUpstream = repository.upstreamBranches.includes(branch);
   if (!namedBranch && !hasUpstream) {
@@ -181,6 +196,16 @@ export const push: Command = (repository, commandArguments) => {
   const upstreamNote = flags.has("--set-upstream")
     ? `\nbranch '${branch}' set up to track 'origin/${branch}'.`
     : "";
+  const commits = copyHistory(repository.commits, remote.commits, localId);
+  // GitHub also notices when the commits of a pull request arrive without its merge button.
+  const pullRequests = remote.pullRequests.map((pullRequest): PullRequest => {
+    const { state, headBranch, baseBranch } = pullRequest;
+    const hasArrived =
+      state === "open" &&
+      baseBranch === branch &&
+      isAncestor(commits, remote.branches[headBranch], localId);
+    return hasArrived ? { ...pullRequest, state: "merged" } : pullRequest;
+  });
   return succeed(
     {
       ...repository,
@@ -188,8 +213,9 @@ export const push: Command = (repository, commandArguments) => {
       remoteTracking: { ...repository.remoteTracking, [trackingName]: localId },
       remote: {
         ...remote,
-        commits: copyHistory(repository.commits, remote.commits, localId),
+        commits,
         branches: { ...remote.branches, [branch]: localId },
+        pullRequests,
       },
     },
     `To ${remote.url}\n${summary}${upstreamNote}`,
@@ -202,7 +228,8 @@ export const fetch: Command = (repository, commandArguments) => {
     flags: ["--all", "--prune"],
     aliases: { "-p": "--prune" },
   });
-  if (!flags.has("--all")) return fetchRemote(repository, positionals[0] ?? "origin");
+  refuseExtraNames(positionals, flags.has("--all") ? 0 : 2);
+  if (!flags.has("--all")) return fetchRemote(repository, positionals[0] ?? "origin", positionals[1]);
 
   let result = succeed(repository);
   for (const name of getConnectedRemotes(repository).keys()) {
@@ -216,13 +243,17 @@ export const fetch: Command = (repository, commandArguments) => {
   return result;
 };
 
-function fetchRemote(repository: Repository, name: string): CommandResult {
+function fetchRemote(repository: Repository, name: string, onlyBranch?: string): CommandResult {
   const remote = requireRemote(repository, name);
+  if (onlyBranch !== undefined && !(onlyBranch in remote.branches)) {
+    throw new CommandError(`fatal: couldn't find remote ref ${onlyBranch}`);
+  }
   let commits = repository.commits;
   const remoteTracking: Record<string, string> = { ...repository.remoteTracking };
   const lines: string[] = [];
 
   for (const [branch, remoteId] of Object.entries(remote.branches)) {
+    if (onlyBranch !== undefined && branch !== onlyBranch) continue;
     const trackingName = `${name}/${branch}`;
     const knownId = remoteTracking[trackingName];
     if (knownId === remoteId) continue;
@@ -243,6 +274,7 @@ export const pull: Command = (repository, commandArguments) => {
   const { flags, positionals } = parseArguments(commandArguments, {
     flags: ["--rebase", "--no-rebase", "--ff-only"],
   });
+  refuseExtraNames(positionals, 2);
   requireNoPendingOperation(repository);
   const branch = requireBranch(repository);
   const [remoteName = "origin", remoteBranch] = positionals;
@@ -253,50 +285,63 @@ export const pull: Command = (repository, commandArguments) => {
       "Name it as well: git pull upstream main",
     );
   }
-  const trackingName = `${remoteName}/${remoteBranch ?? branch}`;
-  const fetched = fetchRemote(repository, remoteName);
-  if (!(trackingName in fetched.repository.remoteTracking)) {
-    if (remoteBranch) {
-      throw new CommandError(`fatal: couldn't find remote ref ${remoteBranch}`);
-    }
-    throw new CommandError(
-      "There is no tracking information for the current branch.",
-      `Push it once with git push -u origin ${branch}.`,
-    );
-  }
+  // Without a name, Git only knows what to pull once the branch was pushed with -u.
+  const sourceBranch =
+    remoteBranch ?? (repository.upstreamBranches.includes(branch) ? branch : undefined);
+  if (flags.has("--rebase")) requireCleanTrackedFiles(repository, "pull with rebase");
+  const fetched = fetchRemote(repository, remoteName, remoteBranch);
 
-  const localId = fetched.repository.branches[branch];
-  const remoteId = fetched.repository.remoteTracking[trackingName];
-  const { commits } = fetched.repository;
+  let integrated: CommandResult;
+  try {
+    if (!sourceBranch) {
+      throw new CommandError(
+        "There is no tracking information for the current branch.",
+        `origin/${branch}` in fetched.repository.remoteTracking
+          ? `Name the branch as well: git pull origin ${branch}`
+          : `Push it once with git push -u origin ${branch}.`,
+      );
+    }
+    integrated = integrateFetched(
+      fetched.repository,
+      branch,
+      `${remoteName}/${sourceBranch}`,
+      flags,
+    );
+  } catch (error) {
+    // Real Git keeps the fetched commits even when the pull stops here.
+    integrated = fail(fetched.repository, error);
+  }
+  return { ...integrated, output: [...fetched.output, ...integrated.output] };
+};
+
+/** The second half of a pull. */
+function integrateFetched(
+  repository: Repository,
+  branch: string,
+  trackingName: string,
+  flags: Set<string>,
+): CommandResult {
+  const { commits, branches, remoteTracking } = repository;
+  const localId = branches[branch];
+  const remoteId = remoteTracking[trackingName];
   const hasDiverged =
     localId !== undefined &&
     !isAncestor(commits, localId, remoteId) &&
     !isAncestor(commits, remoteId, localId);
-
-  if (hasDiverged && !flags.has("--rebase") && !flags.has("--no-rebase")) {
-    // Real Git keeps the fetched commits even though the pull stops here.
-    return {
-      repository: fetched.repository,
-      succeeded: false,
-      output: [
-        ...fetched.output,
-        ...toOutput("fatal: Need to specify how to reconcile divergent branches.", "error"),
-        ...toOutput(
-          "Use git pull --rebase to replay your commits on top, or git pull --no-rebase to merge.",
-          "hint",
-        ),
-      ],
-    };
+  if (hasDiverged && flags.size === 0) {
+    throw new CommandError(
+      "fatal: Need to specify how to reconcile divergent branches.",
+      "Use git pull --rebase to replay your commits on top, or git pull --no-rebase to merge.",
+    );
   }
 
-  const integrated = flags.has("--rebase")
-    ? rebaseOnto(fetched.repository, trackingName)
-    : mergeRevision(fetched.repository, trackingName, {
+  return flags.has("--rebase")
+    ? rebaseOnto(repository, trackingName)
+    : mergeRevision(repository, trackingName, {
         allowsFastForward: true,
         requiresFastForward: flags.has("--ff-only"),
       });
-  return { ...integrated, output: [...fetched.output, ...integrated.output] };
-};
+}
 
 /* ------------------------------------------------------- GitHub command line */
 
@@ -315,11 +360,16 @@ export const runGitHub: Command = (repository, [topic, action, ...commandArgumen
 };
 
 const createPullRequest: Command = (repository, commandArguments) => {
-  const { flags, values } = parseArguments(commandArguments, {
+  const { flags, values, positionals } = parseArguments(commandArguments, {
     flags: ["--fill"],
     valueFlags: ["--title", "--body", "--base"],
     aliases: { "-t": "--title", "-b": "--body", "-B": "--base", "-f": "--fill" },
   });
+  if (positionals.length > 0) {
+    throw new CommandError(
+      `unknown argument "${positionals[0]}"; please quote all values that have spaces`,
+    );
+  }
   const remote = requireRemote(repository);
   const home = getPullRequestHome(repository);
   const headBranch = requireBranch(repository);
@@ -353,7 +403,9 @@ const createPullRequest: Command = (repository, commandArguments) => {
     );
   }
 
-  const title = flags.has("--fill") ? getSubject(remote.commits[headId].message) : values["--title"]?.trim();
+  const title =
+    values["--title"]?.trim() ||
+    (flags.has("--fill") ? getSubject(remote.commits[headId].message) : undefined);
   if (!title) {
     throw new CommandError("Give the pull request a title with --title, or use --fill.");
   }
@@ -371,7 +423,8 @@ const createPullRequest: Command = (repository, commandArguments) => {
   );
 };
 
-const listPullRequests: Command = (repository) => {
+const listPullRequests: Command = (repository, commandArguments) => {
+  refuseArguments(commandArguments);
   const openPullRequests = getPullRequestHome(repository).pullRequests.filter(
     (pullRequest) => pullRequest.state === "open",
   );
@@ -390,14 +443,19 @@ const mergePullRequest: Command = (repository, commandArguments) => {
     flags: ["--merge", "--squash"],
     aliases: { "-m": "--merge", "-s": "--squash" },
   });
+  refuseExtraNames(positionals, 1);
   const home = getPullRequestHome(repository);
-  const currentBranch = getCurrentBranch(repository);
-  const pullRequest = home.pullRequests.find((candidate) =>
-    positionals[0]
-      ? String(candidate.number) === positionals[0].replace("#", "")
-      : candidate.state === "open" && candidate.headBranch === currentBranch,
+  const headBranch = positionals[0] ?? getCurrentBranch(repository);
+  const pullRequest = home.pullRequests.find(
+    (candidate) =>
+      String(candidate.number) === positionals[0]?.replace("#", "") ||
+      (candidate.state === "open" && candidate.headBranch === headBranch),
   );
-  if (!pullRequest) throw new CommandError("no pull requests found for this branch");
+  if (!pullRequest) {
+    throw new CommandError(
+      `no pull requests found for ${positionals[0] ? `branch '${positionals[0]}'` : "this branch"}`,
+    );
+  }
   if (pullRequest.state === "merged") {
     throw new CommandError(`Pull request #${pullRequest.number} was already merged`);
   }
@@ -414,7 +472,7 @@ const mergePullRequest: Command = (repository, commandArguments) => {
     );
   }
 
-  const { number, title, headBranch, baseBranch } = pullRequest;
+  const { number, title, baseBranch } = pullRequest;
   const { repository: mergedRepository, conflictedPaths } = completePullRequest(
     repository,
     pullRequest,
@@ -423,7 +481,7 @@ const mergePullRequest: Command = (repository, commandArguments) => {
   if (conflictedPaths.length > 0) {
     throw new CommandError(
       `Pull request #${number} is not mergeable: ${conflictedPaths.join(", ")} has conflicts`,
-      `Merge ${baseBranch} into ${headBranch} on your machine, fix the conflict, and push again.`,
+      `Merge ${baseBranch} into ${pullRequest.headBranch} on your machine, fix the conflict, and push again.`,
     );
   }
 

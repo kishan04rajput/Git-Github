@@ -75,6 +75,15 @@ export function useTypist(submit: (input: string) => void, editor: OpenEditor | 
     [setInput, stopTyping, submit],
   );
 
+  /** Starts after a pause, unless the person does something first. */
+  const typeCommandsLater = useCallback(
+    (commands: string[], delay: number) => {
+      stopTyping();
+      timerRef.current = setTimeout(() => typeCommands(commands), delay);
+    },
+    [stopTyping, typeCommands],
+  );
+
   /** The person takes over, so the typist lets go. */
   const changeInput = useCallback(
     (nextInput: string) => {
@@ -94,7 +103,15 @@ export function useTypist(submit: (input: string) => void, editor: OpenEditor | 
     [setInput, stopTyping],
   );
 
-  return { input, isTyping, changeInput, insertWord, typeCommands, stopTyping };
+  return {
+    input,
+    isTyping,
+    changeInput,
+    insertWord,
+    typeCommands,
+    typeCommandsLater,
+    stopTyping,
+  };
 }
 
 /** Every text on the way from one to the other, changing one line after the other. */
@@ -134,4 +151,10 @@ function typeDifference(from: string, to: string): string[] {
 /** Focuses the prompt on computers. On phones that would pop up the keyboard. */
 export function focusOnDesktop(element: HTMLElement | null): void {
   if (window.matchMedia("(pointer: fine)").matches) element?.focus({ preventScroll: true });
+}
+
+/** Shows the prompt after something changed in it. On small screens it can be out of sight. */
+export function revealPrompt(prompt: HTMLElement | null): void {
+  focusOnDesktop(prompt);
+  prompt?.scrollIntoView({ block: "nearest" });
 }

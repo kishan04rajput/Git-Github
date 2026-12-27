@@ -1,4 +1,13 @@
-import { parseArguments, succeed, toOutput, type Command } from "./command-helpers";
+import {
+  isNamedBy,
+  parseArguments,
+  refuseArguments,
+  refuseExtraNames,
+  succeed,
+  toOutput,
+  toPath,
+  type Command,
+} from "./command-helpers";
 import { continuePendingOperation } from "./history-commands";
 import { isIgnored } from "./ignore";
 import {
@@ -15,7 +24,8 @@ import {
 } from "./repository";
 import { CommandError, type FileTree, type OutputLine, type Repository } from "./types";
 
-export const initialize: Command = (repository) => {
+export const initialize: Command = (repository, commandArguments) => {
+  refuseArguments(commandArguments);
   if (repository.isInitialized) {
     return succeed(repository, "Reinitialized existing Git repository in ~/gitTimeline/.git/");
   }
@@ -27,20 +37,47 @@ export const initialize: Command = (repository) => {
 
 export function writeFile(
   repository: Repository,
-  path: string,
+  name: string,
   content: string,
 ): Repository {
+  const path = toPath(name);
+  const existingPaths = Object.keys(repository.workingTree);
+  if (/^[/~]|^\.git(\/|$)/.test(path) || path.split("/").includes("..")) {
+    throw new CommandError(
+      `error: '${name}' isn't simulated here`,
+      "Only the files of this project exist, like story.txt or notes/story.txt.",
+    );
+  }
+  if (/(^|\/)$/.test(path) || existingPaths.some((existing) => existing.startsWith(`${path}/`))) {
+    throw new CommandError(`error: '${name}' is a folder`, "Name a file, like story.txt.");
+  }
+  const blockingPath = existingPaths.find((existing) => path.startsWith(`${existing}/`));
+  if (blockingPath !== undefined) {
+    throw new CommandError(`error: '${blockingPath}' is a file, so nothing can be inside it`);
+  }
   return { ...repository, workingTree: { ...repository.workingTree, [path]: content } };
 }
 
-export const listFiles: Command = (repository) =>
-  succeed(repository, Object.keys(repository.workingTree).sort().join("  "));
+export const listFiles: Command = (repository, commandArguments) => {
+  refuseExtraNames(
+    commandArguments.filter((argument) => !argument.startsWith("-")),
+    0,
+  );
+  return succeed(repository, Object.keys(repository.workingTree).sort().join("  "));
+};
 
-export const printFile: Command = (repository, [path]) => {
-  if (!path) throw new CommandError("usage: cat <file>");
-  const content = repository.workingTree[path];
-  if (content === undefined) throw new CommandError(`cat: ${path}: No such file or directory`);
-  return succeed(repository, content);
+export const printFile: Command = (repository, commandArguments) => {
+  const { positionals } = parseArguments(commandArguments, {});
+  if (positionals.length === 0) throw new CommandError("usage: cat <file>");
+  const { workingTree } = repository;
+  const missingName = positionals.find((name) => !(toPath(name) in workingTree));
+  if (missingName !== undefined) {
+    const isFolder = Object.keys(workingTree).some((path) => isNamedBy(path, missingName));
+    throw new CommandError(
+      `cat: ${missingName}: ${isFolder ? "Is a directory" : "No such file or directory"}`,
+    );
+  }
+  return succeed(repository, positionals.map((name) => workingTree[toPath(name)]).join("\n"));
 };
 
 export const stageFiles: Command = (repository, commandArguments) => {
@@ -48,35 +85,35 @@ export const stageFiles: Command = (repository, commandArguments) => {
     flags: ["--all"],
     aliases: { "-A": "--all" },
   });
-  if (flags.has("--all") || positionals.includes(".")) {
-    return succeed(stageEverything(repository));
-  }
-  if (positionals.length === 0) {
+  const names = positionals.length === 0 && flags.has("--all") ? ["."] : positionals;
+  if (names.length === 0) {
     throw new CommandError(
       "Nothing specified, nothing added.",
       "Name a file, or use git add . to stage everything.",
     );
   }
 
-  const ignoredPaths = positionals.filter(
-    (path) => path in repository.workingTree && isIgnored(repository, path),
+  const knownPaths = Object.keys({ ...repository.index, ...repository.workingTree });
+  const getPaths = (name: string) => knownPaths.filter((path) => isNamedBy(path, name));
+  const narrowNames = names.filter((name) => name !== ".");
+  const unknownName = narrowNames.find((name) => getPaths(name).length === 0);
+  if (unknownName !== undefined) {
+    throw new CommandError(`fatal: pathspec '${unknownName}' did not match any files`);
+  }
+  const ignoredNames = narrowNames.filter((name) =>
+    getPaths(name).every((path) => isIgnored(repository, path)),
   );
-  if (ignoredPaths.length > 0) {
+  if (ignoredNames.length > 0) {
     throw new CommandError(
-      ["The following paths are ignored by your .gitignore file:", ...ignoredPaths].join("\n"),
+      ["The following paths are ignored by your .gitignore file:", ...ignoredNames].join("\n"),
       "Take them out of .gitignore if you want Git to track them.",
     );
   }
 
   const index: Record<string, string> = { ...repository.index };
-  for (const path of positionals) {
-    if (path in repository.workingTree) {
-      index[path] = repository.workingTree[path];
-    } else if (path in index) {
-      delete index[path];
-    } else {
-      throw new CommandError(`fatal: pathspec '${path}' did not match any files`);
-    }
+  for (const path of names.flatMap(getPaths)) {
+    if (!(path in repository.workingTree)) delete index[path];
+    else if (!isIgnored(repository, path)) index[path] = repository.workingTree[path];
   }
   return succeed({ ...repository, index });
 };
@@ -97,29 +134,35 @@ export const showDiff: Command = (repository, commandArguments) => {
     aliases: { "--cached": "--staged" },
   });
   const { index, workingTree } = repository;
-  const [before, after] = flags.has("--staged")
-    ? [getHeadTree(repository), index]
-    : [index, workingTree];
-  const unknownPath = positionals.find(
-    (path) => path !== "." && !(path in before) && !(path in after),
+  const headTree = getHeadTree(repository);
+  // The index holds the same markers as the file, so a conflict is compared with HEAD.
+  const headVersions = Object.fromEntries(
+    getUnresolvedPaths(repository).map((path) => [path, headTree[path]]),
   );
-  if (unknownPath) {
+  const [before, after] = flags.has("--staged")
+    ? [headTree, index]
+    : [{ ...index, ...headVersions }, workingTree];
+  const knownPaths = Object.keys({ ...before, ...after });
+  const unknownName = positionals.find(
+    (name) => name !== "." && !knownPaths.some((path) => isNamedBy(path, name)),
+  );
+  if (unknownName !== undefined) {
     throw new CommandError(
-      `fatal: '${unknownPath}' is not a file in this project`,
+      `fatal: '${unknownName}' is not a file in this project`,
       "Name a file, or use git diff alone to see every edit.",
     );
   }
 
+  const isNamed = (path: string) =>
+    positionals.length === 0 || positionals.some((name) => isNamedBy(path, name));
   const changedPaths = getChangedPaths(before, after).filter(
-    (path) =>
-      // Files that were never added are left out, exactly like in real Git.
-      (flags.has("--staged") || path in index) &&
-      (positionals.length === 0 || positionals.includes(".") || positionals.includes(path)),
+    // Files that were never added are left out, exactly like in real Git.
+    (path) => (flags.has("--staged") || path in index) && isNamed(path),
   );
   if (
     changedPaths.length === 0 &&
     !flags.has("--staged") &&
-    getFileChanges(repository).unstagedPaths.length > 0
+    getFileChanges(repository).unstagedPaths.some((path) => !(path in index) && isNamed(path))
   ) {
     return succeed(repository, "New files don't show up here until you git add them.", "hint");
   }
@@ -178,12 +221,14 @@ export const restoreFiles: Command = (repository, commandArguments) => {
   const { index } = repository;
   const source = flags.has("--staged") ? getHeadTree(repository) : index;
   const knownPaths = Object.keys({ ...source, ...index });
-  const paths = positionals.includes(".") ? knownPaths : positionals;
-  const unknownPath = paths.find((path) => !knownPaths.includes(path));
-  if (unknownPath) {
+  const paths = knownPaths.filter((path) => positionals.some((name) => isNamedBy(path, name)));
+  const unknownName = positionals.find(
+    (name) => name !== "." && !paths.some((path) => isNamedBy(path, name)),
+  );
+  if (unknownName !== undefined) {
     throw new CommandError(
-      `error: pathspec '${unknownPath}' did not match any file(s) known to git`,
-      unknownPath in repository.workingTree
+      `error: pathspec '${unknownName}' did not match any file(s) known to git`,
+      toPath(unknownName) in repository.workingTree
         ? "Git has no earlier version of this file, because it was never added."
         : undefined,
     );
@@ -221,7 +266,8 @@ export function getFileChanges(repository: Repository) {
   };
 }
 
-export const showStatus: Command = (repository) => {
+export const showStatus: Command = (repository, commandArguments) => {
+  refuseArguments(commandArguments);
   const { index, workingTree, pendingOperation } = repository;
   const headTree = getHeadTree(repository);
   const { stagedPaths, unstagedPaths, conflictedPaths } = getFileChanges(repository);
@@ -275,15 +321,29 @@ function describeChange(path: string, before: FileTree, after: FileTree): string
 }
 
 export const commitChanges: Command = (repository, commandArguments) => {
-  const { flags, values, positionals } = parseArguments(expandCombinedFlags(commandArguments), {
+  const { flags, values, positionals } = parseArguments(commandArguments, {
     flags: ["--all", "--amend", "--no-edit", "--allow-empty"],
     valueFlags: ["--message"],
     aliases: { "-m": "--message", "-a": "--all" },
   });
   if (positionals.length > 0) {
+    const knownPaths = Object.keys({ ...repository.index, ...repository.workingTree });
+    throw knownPaths.some((path) => isNamedBy(path, positionals[0]))
+      ? new CommandError(
+          "Committing only some files isn't simulated here.",
+          "Stage them with git add, then commit without naming them.",
+        )
+      : new CommandError(
+          `error: pathspec '${positionals[0]}' did not match any files`,
+          'Wrap the whole message in quotes, like git commit -m "Light the lamp".',
+        );
+  }
+  const message = values["--message"]?.trim();
+  const hasEarlierMessage = repository.pendingOperation !== null || flags.has("--amend");
+  if (message === "" || (message === undefined && !hasEarlierMessage)) {
     throw new CommandError(
-      `error: pathspec '${positionals[0]}' did not match any files`,
-      'Wrap the whole message in quotes, like git commit -m "Light the lamp".',
+      "Aborting commit due to empty commit message.",
+      'Describe the change with -m, like git commit -m "Light the lamp".',
     );
   }
   if (repository.pendingOperation) {
@@ -293,31 +353,21 @@ export const commitChanges: Command = (repository, commandArguments) => {
       );
     }
     const stagedRepository = flags.has("--all") ? stageTrackedFiles(repository) : repository;
-    return continuePendingOperation(stagedRepository, values["--message"]);
+    return continuePendingOperation(stagedRepository, message);
   }
-  if (flags.has("--amend")) {
-    return amendCommit(
-      flags.has("--all") ? stageTrackedFiles(repository) : repository,
-      values["--message"],
-    );
-  }
-
-  const message = values["--message"]?.trim();
-  if (!message) {
-    throw new CommandError(
-      "Aborting commit due to empty commit message.",
-      'Describe the change with -m, like git commit -m "Light the lamp".',
-    );
+  if (message === undefined || flags.has("--amend")) {
+    return amendCommit(flags.has("--all") ? stageTrackedFiles(repository) : repository, message);
   }
 
   let preparedRepository = flags.has("--all") ? stageTrackedFiles(repository) : repository;
   const hasStagedChanges = () =>
     getChangedPaths(getHeadTree(preparedRepository), preparedRepository.index).length > 0;
 
-  if (!hasStagedChanges() && repository.stagesChangesAutomatically) {
+  const needsChanges = !flags.has("--allow-empty");
+  if (needsChanges && !hasStagedChanges() && repository.stagesChangesAutomatically) {
     preparedRepository = stageInventedChange(preparedRepository, message);
   }
-  if (!hasStagedChanges() && !flags.has("--allow-empty")) {
+  if (needsChanges && !hasStagedChanges()) {
     const hasUnstagedChanges =
       getChangedPaths(repository.index, stageEverything(repository).index).length > 0;
     throw new CommandError(
@@ -342,20 +392,16 @@ export const commitChanges: Command = (repository, commandArguments) => {
     bornOn: getCurrentBranch(preparedRepository) ?? "HEAD",
   });
 
+  const subject = getSubject(message);
   return succeed(
-    moveHead(committedRepository, commitId, `commit${parentId ? "" : " (initial)"}: ${message}`),
+    moveHead(committedRepository, commitId, `commit${parentId ? "" : " (initial)"}: ${subject}`),
     [
-      `[${describeHead(preparedRepository)}${parentId ? "" : " (root-commit)"} ${commitId}] ${message}`,
+      `[${describeHead(preparedRepository)}${parentId ? "" : " (root-commit)"} ${commitId}] ${subject}`,
       ` ${changeCount} ${changeCount === 1 ? "file" : "files"} changed`,
     ].join("\n"),
     "success",
   );
 };
-
-/** Lets people write `-am "message"`, the most common shorthand. */
-function expandCombinedFlags(commandArguments: string[]): string[] {
-  return commandArguments.flatMap((argument) => (argument === "-am" ? ["-a", "-m"] : [argument]));
-}
 
 function describeHead(repository: Repository): string {
   return getCurrentBranch(repository) ?? "detached HEAD";
@@ -384,8 +430,7 @@ function stageInventedChange(repository: Repository, message: string): Repositor
 }
 
 function amendCommit(repository: Repository, newMessage: string | undefined) {
-  const message =
-    newMessage?.trim() || repository.commits[requireHeadCommitId(repository)].message;
+  const message = newMessage ?? repository.commits[requireHeadCommitId(repository)].message;
   const {
     repository: amendedRepository,
     commitId,

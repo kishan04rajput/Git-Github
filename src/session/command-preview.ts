@@ -5,6 +5,7 @@ import {
   getCurrentBranch,
   getHeadCommitId,
   getHeadTree,
+  resolveRevision,
 } from "@/git/repository";
 import { runCommand, splitWords } from "@/git/run-command";
 import type { CommitStore, RemoteRepository, Repository } from "@/git/types";
@@ -53,8 +54,11 @@ function acceptMessages(repository: Repository): { repository: Repository; messa
   let next = repository;
   let messageCount = 0;
   while (next.editor?.file === "COMMIT_EDITMSG") {
-    next = runCommand(next, next.editor.text).repository;
     messageCount += 1;
+    const { repository: accepted } = runCommand(next, next.editor.text);
+    // Nothing is left of a message that starts with #, so Git keeps waiting for another one.
+    if (accepted === next) break;
+    next = accepted;
   }
   return { repository: next, messageCount };
 }
@@ -62,7 +66,11 @@ function acceptMessages(repository: Repository): { repository: Repository; messa
 function describeOutcome(current: Repository, next: Repository, input: string): string[] {
   if (!current.isInitialized && next.isInitialized) return ["Git starts watching this folder."];
 
-  if (next.editor) return ["Git opens a list of commits for you to edit. Nothing changes yet."];
+  if (next.editor) {
+    return next.editor.file === "git-rebase-todo"
+      ? ["Git opens a list of commits for you to edit. Nothing changes yet."]
+      : [];
+  }
 
   const { pendingOperation } = next;
   if (pendingOperation && pendingOperation.incomingCommitId !== current.pendingOperation?.incomingCommitId) {
@@ -222,6 +230,8 @@ function describeLostEdits(current: Repository, next: Repository): string[] {
 const RESET_MODES: ResetOption["mode"][] = ["--soft", "--mixed", "--hard"];
 
 function compareResets(repository: Repository, input: string): ResetOption[] {
+  // What is typed into an editor isn't a command.
+  if (repository.editor) return [];
   const [program, name, ...commandArguments] = splitWords(input);
   if (program !== "git" || name !== "reset") return [];
 
@@ -229,6 +239,8 @@ function compareResets(repository: Repository, input: string): ResetOption[] {
     RESET_MODES.some((mode) => mode === word);
   const chosenMode = commandArguments.filter(isMode).at(-1) ?? "--mixed";
   const target = commandArguments.filter((word) => !isMode(word)).join(" ");
+  // With names of files there is nothing to compare: only the default mode takes them.
+  if (target && !resolveRevision(repository, target)) return [];
   const options = RESET_MODES.map((mode) => {
     const { repository: next, succeeded } = runCommand(repository, `git reset ${mode} ${target}`);
     const effects = succeeded ? describeReset(repository, next) : ["Git refuses this one right now"];

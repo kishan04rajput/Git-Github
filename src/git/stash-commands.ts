@@ -1,5 +1,7 @@
 import {
   parseArguments,
+  refuseArguments,
+  refuseExtraNames,
   requireNoPendingOperation,
   succeed,
   toOutput,
@@ -26,6 +28,7 @@ export const manageStashes: Command = (repository, commandArguments) => {
     case "push":
       return pushStash(repository, actionArguments);
     case "list":
+      refuseArguments(actionArguments);
       return succeed(
         repository,
         repository.stashes
@@ -93,6 +96,7 @@ const pushStash: Command = (repository, commandArguments) => {
 
 function requireStashPosition(repository: Repository, commandArguments: string[]): number {
   const { positionals } = parseArguments(commandArguments, {});
+  refuseExtraNames(positionals, 1);
   if (repository.stashes.length === 0) throw new CommandError("No stash entries found.");
   const name = positionals[0] ?? "stash@{0}";
   const position = Number(/^(?:stash@\{(\d+)\}|(\d+))$/.exec(name)?.slice(1).find(Boolean));

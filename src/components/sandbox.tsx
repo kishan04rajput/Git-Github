@@ -17,7 +17,7 @@ import {
 } from "@/session/sandbox-history";
 import { describeLocation } from "@/session/terminal-session";
 import { useCommandPreview } from "@/session/use-command-preview";
-import { focusOnDesktop, useTypist } from "@/session/use-typist";
+import { focusOnDesktop, revealPrompt, useTypist } from "@/session/use-typist";
 import { RewindSlider } from "./rewind-slider";
 import { Stage } from "./stage";
 import { Terminal, type TerminalInput } from "./terminal";
@@ -72,7 +72,7 @@ export function Sandbox() {
 
   const fillPrompt = (command: string) => {
     changeInput(command);
-    focusOnDesktop(inputRef.current);
+    revealPrompt(inputRef.current);
   };
 
   return (
@@ -87,7 +87,7 @@ export function Sandbox() {
           previewedRepository={preview?.repository}
           onSelectCommit={(commitId) => {
             insertWord(commitId);
-            focusOnDesktop(inputRef.current);
+            revealPrompt(inputRef.current);
           }}
           className="min-h-0 flex-1"
         />

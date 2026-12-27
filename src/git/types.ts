@@ -83,7 +83,8 @@ export interface Repository {
   branches: Readonly<Record<string, string>>;
   tags: Readonly<Record<string, string>>;
   head: Head;
-  previousBranch: string | null;
+  /** The branch, or the commit without one, that `-` stands for in `git switch -`. */
+  previousPlace: string | null;
   workingTree: FileTree;
   index: FileTree;
   /** Newest entry first, so `HEAD@{n}` is `reflog[n]`. */

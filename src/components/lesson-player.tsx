@@ -8,7 +8,7 @@ import { markChapterCompleted } from "@/progress/completed-chapters";
 import { startLesson, updateLesson, type LessonAction, type LessonSession } from "@/session/lesson-session";
 import { describeLocation } from "@/session/terminal-session";
 import { useCommandPreview } from "@/session/use-command-preview";
-import { focusOnDesktop, useTypist } from "@/session/use-typist";
+import { focusOnDesktop, revealPrompt, useTypist } from "@/session/use-typist";
 import { RichText } from "./rich-text";
 import { Stage } from "./stage";
 import { Terminal, type TerminalInput } from "./terminal";
@@ -23,6 +23,7 @@ export function LessonPlayer({ slug }: { slug: string }) {
   /** A new key replays the opening of the timeline after a restart. */
   const [attempt, setAttempt] = useState(0);
   const inputRef = useRef<TerminalInput>(null);
+  const storyStartRef = useRef<HTMLDivElement>(null);
   const storyEndRef = useRef<HTMLDivElement>(null);
 
   const { repository } = session.terminal;
@@ -40,7 +41,11 @@ export function LessonPlayer({ slug }: { slug: string }) {
     [session.stepIndex, session.isStepComplete, session.isFinished, attempt],
   );
   useEffect(() => {
-    if (session.isStepComplete) storyEndRef.current?.scrollIntoView({ block: "nearest" });
+    if (session.stepIndex === 0 && attempt === 0) return;
+    storyStartRef.current!.scrollIntoView({ block: "nearest" });
+  }, [session.stepIndex, session.isFinished, attempt]);
+  useEffect(() => {
+    if (session.isStepComplete) storyEndRef.current?.scrollIntoView({ block: "end" });
   }, [session.isStepComplete]);
   useEffect(() => {
     if (session.isFinished) markChapterCompleted(chapter.slug);
@@ -62,7 +67,7 @@ export function LessonPlayer({ slug }: { slug: string }) {
         previewedRepository={preview?.repository}
         onSelectCommit={(commitId) => {
           insertWord(commitId);
-          focusOnDesktop(inputRef.current);
+          revealPrompt(inputRef.current);
         }}
         className={`sticky top-0 z-20 border-y border-line bg-field lg:static lg:h-auto ${repository.remote ? "h-[58dvh]" : "h-[42dvh]"}`}
       />
@@ -71,7 +76,10 @@ export function LessonPlayer({ slug }: { slug: string }) {
           aria-label="Story"
           className="px-5 py-6 md:px-10 lg:min-h-0 lg:overflow-y-auto"
         >
-          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+          <div
+            ref={storyStartRef}
+            className="mb-4 flex scroll-mt-6 flex-wrap items-baseline justify-between gap-x-6 gap-y-1"
+          >
             <h1 className="display text-2xl">{chapter.title}</h1>
             <p className="text-ink-muted">
               {session.isFinished
@@ -136,6 +144,7 @@ export function LessonPlayer({ slug }: { slug: string }) {
           inputRef={inputRef}
           onInputChange={changeInput}
           onSubmit={(submittedInput) => {
+            stopTyping();
             submit(submittedInput);
             if (!repository.editor) changeInput("");
           }}

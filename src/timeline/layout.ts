@@ -74,7 +74,7 @@ export function layOutTimeline(view: GraphView): TimelineLayout {
     const isTip = chainsByLane.get(lane)!.some((chain) => chain.commitIds.at(-1) === parentId);
     return isTip ? lane : undefined;
   };
-  const place = (chain: Chain, candidateLanes: Iterable<number>) => {
+  const place = (chain: Chain, candidateLanes: Iterable<number>): boolean => {
     for (const lane of candidateLanes) {
       const occupants = chainsByLane.get(lane) ?? [];
       const isFree = occupants.every(
@@ -87,8 +87,9 @@ export function layOutTimeline(view: GraphView): TimelineLayout {
         laneByCommit.set(commitId, lane);
         strandByCommit.set(commitId, chain.strand);
       }
-      return;
+      return true;
     }
+    return false;
   };
 
   for (const label of orderLabels(view.labels)) {
@@ -97,11 +98,8 @@ export function layOutTimeline(view: GraphView): TimelineLayout {
     const chain = collectChain(commitId, kind === "tag" ? commits[commitId].bornOn : strand);
     if (!chain) continue;
     const parentLane = change === "arriving" ? findLaneToContinue(chain) : undefined;
-    if (parentLane !== undefined) {
-      chain.startColumn += 0.5;
-      place(chain, [parentLane]);
-      continue;
-    }
+    const continuedChain = { ...chain, startColumn: chain.startColumn + 0.5 };
+    if (parentLane !== undefined && place(continuedChain, [parentLane])) continue;
     // Fetched commits that main hasn't reached yet simply continue the main line.
     if (kind === "remote-branch" && strand === MAIN_BRANCH) chain.startColumn += 0.5;
     place(chain, strand === MAIN_BRANCH ? lanesFrom(0) : lanesFrom(1));
