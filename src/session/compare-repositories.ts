@@ -7,6 +7,14 @@ import type { CommitStore, Repository } from "@/git/types";
  * goal is reached. Hashes and messages don't matter, only files and the shape of the history.
  */
 export function describeDifferences(repository: Repository, goal: Repository): string[] {
+  if (repository.isInitialized !== goal.isInitialized) {
+    return [
+      goal.isInitialized
+        ? "This folder isn't a Git repository yet."
+        : "The goal isn't a Git repository yet.",
+    ];
+  }
+
   const numberHistory = createHistoryNumbering();
   const goalBranch = getCurrentBranch(goal);
   const currentBranch = getCurrentBranch(repository);

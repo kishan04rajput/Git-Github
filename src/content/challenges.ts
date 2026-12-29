@@ -1,3 +1,4 @@
+import { createRepository } from "@/git/repository";
 import type { Repository } from "@/git/types";
 import { findCommitId, prepareRepository, typeInteractiveRebase } from "./prepare-repository";
 import type { Challenge } from "./types";
@@ -7,28 +8,18 @@ function prepareChallenge(commands: string[]): Repository {
   return { ...prepareRepository(commands), stagesChangesAutomatically: false };
 }
 
-/** From easy to hard. */
+/** From easy to hard (0% to 100%). */
 export const CHALLENGES: Challenge[] = [
   {
-    slug: "the-lost-branch",
-    title: "The lost branch",
-    summary: "Someone deleted a branch. Bring it back.",
+    slug: "start-a-repository",
+    title: "Start a repository",
+    summary: "Turn an ordinary folder into a Git repository.",
     brief:
-      "`open-door` held two commits when it got deleted. The commits are still out there in the void. Give them their branch back, and stay on `main`.",
-    hint: "A branch is only a name for a commit. `git branch` can put a name on any commit you can point at, even one in the void.",
+      "This folder is just a folder right now — Git isn't watching it yet. Initialize an empty Git repository here.",
+    hint: "`git init` creates the `.git` folder that turns a directory into a repository.",
     createRepository: () =>
-      prepareChallenge([
-        'git commit -m "Light the lamp"',
-        'git commit -m "Hear a knock"',
-        "git switch -c open-door",
-        'git commit -m "Open the door"',
-        'git commit -m "Meet a stranger"',
-        "git switch main",
-        "git branch -D open-door",
-      ]),
-    getSolution: (repository) => [
-      `git branch open-door ${findCommitId(repository, "Meet a stranger")}`,
-    ],
+      createRepository({ isInitialized: false, stagesChangesAutomatically: false }),
+    getSolution: () => ["git init"],
   },
   {
     slug: "take-it-back",
@@ -84,32 +75,12 @@ export const CHALLENGES: Challenge[] = [
     getSolution: () => ["git branch open-door", "git reset --hard HEAD~2"],
   },
   {
-    slug: "three-into-one",
-    title: "Three into one",
-    summary: "Turn a messy trail into a single commit.",
+    slug: "the-lost-branch",
+    title: "The lost branch",
+    summary: "Someone deleted a branch. Bring it back.",
     brief:
-      "One letter took three commits. Keep all the work, but make it look like you got it right the first time. The message is up to you.",
-    hint: "`git reset --soft` moves the branch back and leaves all the work staged, ready for a fresh commit. `git rebase -i` gets there in one command, with `fixup`.",
-    createRepository: () =>
-      prepareChallenge([
-        'git commit -m "Light the lamp"',
-        'git commit -m "Write a letter"',
-        'git commit -m "Fix a typo"',
-        'git commit -m "Fix another typo"',
-      ]),
-    getSolution: (repository) =>
-      typeInteractiveRebase(repository, "git rebase -i HEAD~3", {
-        "Fix a typo": "fixup",
-        "Fix another typo": "fixup",
-      }),
-  },
-  {
-    slug: "a-straight-line",
-    title: "A straight line",
-    summary: "Untangle a fork without a merge commit.",
-    brief:
-      "`open-door` and `main` went separate ways. End with one straight line that has the work from `open-door` last, both branches at its end, and you on `main`.",
-    hint: "Replay `open-door` on top of `main` first. Then `main` only has to catch up, and that takes no merge commit.",
+      "`open-door` held two commits when it got deleted. The commits are still out there in the void. Give them their branch back, and stay on `main`.",
+    hint: "A branch is only a name for a commit. `git branch` can put a name on any commit you can point at, even one in the void.",
     createRepository: () =>
       prepareChallenge([
         'git commit -m "Light the lamp"',
@@ -118,10 +89,11 @@ export const CHALLENGES: Challenge[] = [
         'git commit -m "Open the door"',
         'git commit -m "Meet a stranger"',
         "git switch main",
-        'git commit -m "Stay very quiet"',
-        "git switch open-door",
+        "git branch -D open-door",
       ]),
-    getSolution: () => ["git rebase main", "git switch main", "git merge open-door"],
+    getSolution: (repository) => [
+      `git branch open-door ${findCommitId(repository, "Meet a stranger")}`,
+    ],
   },
   {
     slug: "one-door-two-colors",
@@ -146,6 +118,46 @@ export const CHALLENGES: Challenge[] = [
       'echo "Blue" > door.txt',
       'git commit -am "Settle on blue"',
     ],
+  },
+  {
+    slug: "a-straight-line",
+    title: "A straight line",
+    summary: "Untangle a fork without a merge commit.",
+    brief:
+      "`open-door` and `main` went separate ways. End with one straight line that has the work from `open-door` last, both branches at its end, and you on `main`.",
+    hint: "Replay `open-door` on top of `main` first. Then `main` only has to catch up, and that takes no merge commit.",
+    createRepository: () =>
+      prepareChallenge([
+        'git commit -m "Light the lamp"',
+        'git commit -m "Hear a knock"',
+        "git switch -c open-door",
+        'git commit -m "Open the door"',
+        'git commit -m "Meet a stranger"',
+        "git switch main",
+        'git commit -m "Stay very quiet"',
+        "git switch open-door",
+      ]),
+    getSolution: () => ["git rebase main", "git switch main", "git merge open-door"],
+  },
+  {
+    slug: "three-into-one",
+    title: "Three into one",
+    summary: "Turn a messy trail into a single commit.",
+    brief:
+      "One letter took three commits. Keep all the work, but make it look like you got it right the first time. The message is up to you.",
+    hint: "`git reset --soft` moves the branch back and leaves all the work staged, ready for a fresh commit. `git rebase -i` gets there in one command, with `fixup`.",
+    createRepository: () =>
+      prepareChallenge([
+        'git commit -m "Light the lamp"',
+        'git commit -m "Write a letter"',
+        'git commit -m "Fix a typo"',
+        'git commit -m "Fix another typo"',
+      ]),
+    getSolution: (repository) =>
+      typeInteractiveRebase(repository, "git rebase -i HEAD~3", {
+        "Fix a typo": "fixup",
+        "Fix another typo": "fixup",
+      }),
   },
   {
     slug: "cut-out-the-middle",
