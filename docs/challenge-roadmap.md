@@ -16,7 +16,7 @@ Tracks the daily progression of challenges in `src/content/challenges.ts`, order
 ## Upcoming (append one per day to the bottom of `CHALLENGES`)
 
 ### Core Daily Workflow (0% → 30%)
-- [ ] `first-commit` — Stage and record your first commit (`git add`, `git commit`)
+- [x] `first-commit` — Stage and record your first commit (`git add`, `git commit`) *(added 2026-12-30)*
 - [ ] `stage-only-what-belongs` — Stage specific files and leave scratch files out (`git add <file>`, `git status`)
 - [ ] `unstage-a-mistake` — Unstage a file without losing edits (`git restore --staged`)
 - [ ] `discard-local-edits` — Throw away unwanted working-tree changes (`git restore`)
