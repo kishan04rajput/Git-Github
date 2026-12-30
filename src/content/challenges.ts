@@ -176,6 +176,16 @@ export const CHALLENGES: Challenge[] = [
     getSolution: (repository) =>
       typeInteractiveRebase(repository, "git rebase -i HEAD~3", { "Invite the bear": "drop" }),
   },
+  {
+    slug: "first-commit",
+    title: "Your first commit",
+    summary: "Stage a file and save your first snapshot.",
+    brief:
+      "You wrote the opening line in `story.txt`, but Git hasn't saved it yet. Stage it and record your first commit on `main`. The message is up to you.",
+    hint: '`git add story.txt` moves the file into the staging area, and `git commit -m "..."` saves the snapshot.',
+    createRepository: () => prepareChallenge(['echo "Once upon a time" > story.txt']),
+    getSolution: () => ["git add story.txt", 'git commit -m "Start the story"'],
+  },
 ];
 
 export function findChallenge(slug: string): Challenge | undefined {
