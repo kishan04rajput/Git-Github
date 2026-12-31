@@ -26,7 +26,15 @@ export function describeDifferences(repository: Repository, goal: Repository): s
   const missingBranches = Object.keys(goal.branches).filter((name) => !(name in repository.branches));
   const extraBranches = Object.keys(repository.branches).filter((name) => !(name in goal.branches));
   const sharedBranches = Object.keys(goal.branches).filter((name) => name in repository.branches);
-  const { stagedPaths, unstagedPaths } = getFileChanges(repository);
+  const fileChanges = getFileChanges(repository);
+  const goalFileChanges = getFileChanges(goal);
+  const goalHasUncommittedWork =
+    goalFileChanges.stagedPaths.length + goalFileChanges.unstagedPaths.length > 0;
+  const workDifferences = goalHasUncommittedWork
+    ? describeUncommittedDifferences(repository, goal, fileChanges, goalFileChanges)
+    : fileChanges.stagedPaths.length + fileChanges.unstagedPaths.length > 0
+      ? ["You have work that isn't committed."]
+      : [];
 
   return [
     ...missingBranches.map((name) => `The goal has a branch \`${name}\`. You don't.`),
@@ -46,11 +54,53 @@ export function describeDifferences(repository: Repository, goal: Repository): s
         ? [`\`${name}\` has the right files, but a different history.`]
         : [`\`${name}\` isn't where the goal has it.`];
     }),
-    ...(stagedPaths.length + unstagedPaths.length > 0 ? ["You have work that isn't committed."] : []),
+    ...workDifferences,
     ...(currentBranch !== goalBranch
       ? [`${currentBranch ? `You are on \`${currentBranch}\`` : "You aren't on a branch"}. The goal ends on \`${goalBranch}\`.`]
       : []),
   ];
+}
+
+type FileChanges = ReturnType<typeof getFileChanges>;
+
+function describeUncommittedDifferences(
+  repository: Repository,
+  goal: Repository,
+  fileChanges: FileChanges,
+  goalFileChanges: FileChanges,
+): string[] {
+  const stagedSet = new Set(fileChanges.stagedPaths);
+  const unstagedSet = new Set(fileChanges.unstagedPaths);
+  const goalStagedSet = new Set(goalFileChanges.stagedPaths);
+  const goalUnstagedSet = new Set(goalFileChanges.unstagedPaths);
+
+  const stagedDifferences = [
+    ...fileChanges.stagedPaths
+      .filter((path) => !goalStagedSet.has(path))
+      .map((path) => `\`${path}\` shouldn't be staged.`),
+    ...goalFileChanges.stagedPaths
+      .filter((path) => !stagedSet.has(path))
+      .map((path) => `The goal has \`${path}\` staged. You don't.`),
+    ...goalFileChanges.stagedPaths
+      .filter((path) => stagedSet.has(path) && repository.index[path] !== goal.index[path])
+      .map((path) => `The staged copy of \`${path}\` doesn't match the goal.`),
+  ];
+
+  const unstagedDifferences = [
+    ...fileChanges.unstagedPaths
+      .filter((path) => !goalUnstagedSet.has(path))
+      .map((path) => `\`${path}\` shouldn't have uncommitted changes.`),
+    ...goalFileChanges.unstagedPaths
+      .filter((path) => !unstagedSet.has(path))
+      .map((path) => `The goal leaves \`${path}\` uncommitted. You don't.`),
+    ...goalFileChanges.unstagedPaths
+      .filter(
+        (path) => unstagedSet.has(path) && repository.workingTree[path] !== goal.workingTree[path],
+      )
+      .map((path) => `\`${path}\` doesn't say what it says in the goal.`),
+  ];
+
+  return [...stagedDifferences, ...unstagedDifferences];
 }
 
 /** Gives two commits the same number when their files match, and so do those of all their ancestors. */
