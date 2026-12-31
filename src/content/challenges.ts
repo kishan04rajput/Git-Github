@@ -186,6 +186,22 @@ export const CHALLENGES: Challenge[] = [
     createRepository: () => prepareChallenge(['echo "Once upon a time" > story.txt']),
     getSolution: () => ["git add story.txt", 'git commit -m "Start the story"'],
   },
+  {
+    slug: "stage-only-what-belongs",
+    title: "Stage only what belongs",
+    summary: "Commit one file and leave a scratch file untracked.",
+    brief:
+      "Two new files sit in the folder: `chapter.txt` belongs in the next commit, and `scratch.txt` is just rough notes. Stage and commit only `chapter.txt`, leaving `scratch.txt` untracked.",
+    hint: "Check `git status` to see what's untracked, then use `git add chapter.txt` instead of `git add .`, and commit.",
+    createRepository: () =>
+      prepareChallenge([
+        'echo "Once upon a time" > story.txt',
+        'git commit -m "Start the story"',
+        'echo "Chapter one" > chapter.txt',
+        'echo "temp notes" > scratch.txt',
+      ]),
+    getSolution: () => ["git add chapter.txt", 'git commit -m "Add chapter one"'],
+  },
 ];
 
 export function findChallenge(slug: string): Challenge | undefined {
