@@ -202,6 +202,22 @@ export const CHALLENGES: Challenge[] = [
       ]),
     getSolution: () => ["git add chapter.txt", 'git commit -m "Add chapter one"'],
   },
+  {
+    slug: "unstage-a-mistake",
+    title: "Unstage a mistake",
+    summary: "Take a file out of the staging area without losing your edits.",
+    brief:
+      "You updated `story.txt` and staged it by mistake. Unstage it without throwing away your changes, so `story.txt` stays modified in your working tree.",
+    hint: "`git restore --staged story.txt` resets the staged copy back to `HEAD` while leaving the file in your working tree untouched.",
+    createRepository: () =>
+      prepareChallenge([
+        'echo "Once upon a time" > story.txt',
+        'git commit -m "Start the story"',
+        'echo "A quiet knock at the door" > story.txt',
+        "git add story.txt",
+      ]),
+    getSolution: () => ["git restore --staged story.txt"],
+  },
 ];
 
 export function findChallenge(slug: string): Challenge | undefined {
