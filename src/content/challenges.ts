@@ -218,6 +218,21 @@ export const CHALLENGES: Challenge[] = [
       ]),
     getSolution: () => ["git restore --staged story.txt"],
   },
+  {
+    slug: "discard-local-edits",
+    title: "Discard local edits",
+    summary: "Throw away unwanted changes in your working tree.",
+    brief:
+      "You tried rewriting `story.txt`, didn't like how it turned out, and haven't staged it yet. Discard the local edits so `story.txt` goes back to the last committed version.",
+    hint: "`git restore story.txt` overwrites the working-tree copy with the last staged or committed version.",
+    createRepository: () =>
+      prepareChallenge([
+        'echo "Once upon a time" > story.txt',
+        'git commit -m "Start the story"',
+        'echo "A stray bear wandered in" > story.txt',
+      ]),
+    getSolution: () => ["git restore story.txt"],
+  },
 ];
 
 export function findChallenge(slug: string): Challenge | undefined {
